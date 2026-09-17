@@ -27,16 +27,6 @@ func TestIncrementNewChats(t *testing.T) {
 	}
 }
 
-func TestIncrementProcessed(t *testing.T) {
-	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementProcessed()
-	s.IncrementProcessed()
-	s.IncrementProcessed()
-	if s.TotalProcessed != 3 {
-		t.Errorf("expected 3, got %d", s.TotalProcessed)
-	}
-}
-
 func TestIncrementSuccess(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.IncrementSuccess(1, "youtube.com", 10*1024*1024, 5000)
@@ -44,6 +34,9 @@ func TestIncrementSuccess(t *testing.T) {
 
 	if s.TotalSuccess != 2 {
 		t.Errorf("expected 2, got %d", s.TotalSuccess)
+	}
+	if s.TotalProcessed != 2 {
+		t.Errorf("expected 2 processed, got %d", s.TotalProcessed)
 	}
 	if s.TopDomains["youtube.com"] != 2 {
 		t.Errorf("expected 2, got %d", s.TopDomains["youtube.com"])
@@ -72,6 +65,9 @@ func TestIncrementFailed(t *testing.T) {
 	if s.TotalFailed != 3 {
 		t.Errorf("expected 3, got %d", s.TotalFailed)
 	}
+	if s.TotalProcessed != 3 {
+		t.Errorf("expected 3 processed, got %d", s.TotalProcessed)
+	}
 	if s.ErrorStats["invalid_url"] != 2 {
 		t.Errorf("expected 2, got %d", s.ErrorStats["invalid_url"])
 	}
@@ -99,8 +95,6 @@ func TestPerChatStats(t *testing.T) {
 func TestReport(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.IncrementNewChats()
-	s.IncrementProcessed()
-	s.IncrementProcessed()
 	s.IncrementSuccess(1, "youtube.com", 15*1024*1024, 4000)
 	s.IncrementFailed(1, "invalid_url")
 
@@ -108,10 +102,10 @@ func TestReport(t *testing.T) {
 	checks := []string{
 		"Статистика бота",
 		"Новых чатов: 1",
-		"Обработано ссылок: 2",
+		"Обработано: 2",
 		"Успешно: 1 (50.0%)",
 		"Неуспешно: 1 (50.0%)",
-		"youtube.com: 1",
+		"youtube: 1",
 		"invalid_url: 1",
 		"Средний размер файла: 15.0 MB",
 		"Среднее время: 4.0 сек",
@@ -159,7 +153,6 @@ func TestSaveAndLoad(t *testing.T) {
 
 	s1 := New(path)
 	s1.IncrementNewChats()
-	s1.IncrementProcessed()
 	s1.TrackChat(1, "vasya")
 	s1.IncrementSuccess(1, "example.com", 100, 500)
 	s1.IncrementFailed(1, "err_type")
@@ -173,8 +166,8 @@ func TestSaveAndLoad(t *testing.T) {
 	if s2.NewChats != 1 {
 		t.Errorf("NewChats: expected 1, got %d", s2.NewChats)
 	}
-	if s2.TotalProcessed != 1 {
-		t.Errorf("TotalProcessed: expected 1, got %d", s2.TotalProcessed)
+	if s2.TotalProcessed != 2 {
+		t.Errorf("TotalProcessed: expected 2, got %d", s2.TotalProcessed)
 	}
 	if s2.TotalSuccess != 1 {
 		t.Errorf("TotalSuccess: expected 1, got %d", s2.TotalSuccess)
@@ -216,7 +209,6 @@ func TestConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			s.IncrementNewChats()
-			s.IncrementProcessed()
 			s.IncrementSuccess(1, "youtube.com", 100, 1000)
 			s.IncrementFailed(1, "err")
 		}()
@@ -227,8 +219,8 @@ func TestConcurrency(t *testing.T) {
 	if s.NewChats != 50 {
 		t.Errorf("NewChats: expected 50, got %d", s.NewChats)
 	}
-	if s.TotalProcessed != 50 {
-		t.Errorf("TotalProcessed: expected 50, got %d", s.TotalProcessed)
+	if s.TotalProcessed != 100 {
+		t.Errorf("TotalProcessed: expected 100, got %d", s.TotalProcessed)
 	}
 	if s.TotalSuccess != 50 {
 		t.Errorf("TotalSuccess: expected 50, got %d", s.TotalSuccess)
@@ -396,9 +388,16 @@ func TestReport_TopDomainsLimit(t *testing.T) {
 		s.IncrementSuccess(1, domain, 100, 1000)
 	}
 	report := s.Report()
-	count := strings.Count(report, ".com:")
-	if count > 10 {
-		t.Errorf("expected at most 10 domains in report, got %d", count)
+
+	section := report[strings.Index(report, "— Топ доменов —"):]
+	if i := strings.Index(section, "\n\n"); i >= 0 {
+		section = section[:i]
+	}
+	if !contains(section, "j: 1") {
+		t.Errorf("expected domain j within top-10: %s", section)
+	}
+	if contains(section, "k: 1") {
+		t.Errorf("expected at most 10 domains, got k in section: %s", section)
 	}
 }
 
@@ -407,11 +406,29 @@ func TestReport_TopDomainsLessThanLimit(t *testing.T) {
 	s.IncrementSuccess(1, "example.com", 100, 1000)
 	s.IncrementSuccess(1, "test.com", 200, 2000)
 	report := s.Report()
-	if !contains(report, "example.com: 1") {
-		t.Errorf("expected example.com in report: %s", report)
+	if !contains(report, "example: 1") {
+		t.Errorf("expected example in report: %s", report)
 	}
-	if !contains(report, "test.com: 1") {
-		t.Errorf("expected test.com in report: %s", report)
+	if !contains(report, "test: 1") {
+		t.Errorf("expected test in report: %s", report)
+	}
+}
+
+func TestReport_TopDomainsMerge(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "stats.json"))
+	s.IncrementSuccess(1, "www.instagram.com", 100, 1000)
+	s.IncrementSuccess(1, "instagram.com", 100, 1000)
+	s.IncrementSuccess(1, "vm.tiktok.com", 100, 1000)
+
+	report := s.Report()
+	if !contains(report, "instagram: 2") {
+		t.Errorf("expected merged instagram: 2 in report: %s", report)
+	}
+	if !contains(report, "tiktok: 1") {
+		t.Errorf("expected tiktok: 1 in report: %s", report)
+	}
+	if contains(report, "www.instagram.com") {
+		t.Errorf("expected no full host in report: %s", report)
 	}
 }
 
@@ -555,7 +572,6 @@ func TestReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stats.json")
 	s := New(path)
 	s.IncrementNewChats()
-	s.IncrementProcessed()
 	s.TrackChat(1, "vasya")
 	s.IncrementSuccess(1, "youtube.com", 100, 1000)
 	s.IncrementFailed(1, "invalid_url")
@@ -582,7 +598,7 @@ func TestReset(t *testing.T) {
 
 func TestReset_SaveError(t *testing.T) {
 	s := New("/dev/null/stats.json")
-	s.IncrementProcessed()
+	s.IncrementFailed(1, "invalid_url")
 
 	if err := s.Reset(); err == nil {
 		t.Error("expected error saving to readonly path")

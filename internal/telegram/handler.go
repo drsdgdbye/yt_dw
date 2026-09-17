@@ -54,7 +54,6 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 	chatID := update.Message.Chat.ID
 
 	h.stats.TrackChat(chatID, senderUsername(update))
-	h.stats.IncrementProcessed()
 
 	m, sendErr := SendMessageWith(ctx, b, chatID, "Проверяю ссылку...")
 

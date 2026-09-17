@@ -851,7 +851,7 @@ func TestHandler_ResetStats_AccessDenied(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementProcessed()
+	st.IncrementSuccess(1, "youtube.com", 100, 1000)
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
@@ -877,7 +877,7 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementProcessed()
+	st.IncrementSuccess(1, "youtube.com", 100, 1000)
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{

@@ -71,6 +71,7 @@ Optional:
 
 Volume `/var/tmp/yt_dw` — downloaded files and `stats.json`.
 
-`stats.json` — bot statistics: new chats, processed links, successes/errors
-(per chat), top domains, error types, average file size and processing time.
-Auto-saved every 30s and on shutdown; used by the `/stats` command.
+`stats.json` — bot statistics: new chats, processed items (links and carousel
+media), successes/errors (per chat), top domains, error types, average file size
+and processing time. Auto-saved every 30s and on shutdown; used by the `/stats`
+command and reset by `/resetstats`.

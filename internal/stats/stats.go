@@ -69,13 +69,6 @@ func (s *Stats) IncrementNewChats() {
 	s.NewChats++
 }
 
-// IncrementProcessed увеличивает общее количество обработанных ссылок.
-func (s *Stats) IncrementProcessed() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.TotalProcessed++
-}
-
 // TrackChat запоминает username отправителя для чата.
 func (s *Stats) TrackChat(chatID int64, username string) {
 	if username == "" {
@@ -92,6 +85,7 @@ func (s *Stats) IncrementSuccess(chatID int64, domain string, fileSize, procTime
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.TotalSuccess++
+	s.TotalProcessed++
 
 	cs := s.perChat(chatID)
 	cs.Success++
@@ -110,6 +104,7 @@ func (s *Stats) IncrementFailed(chatID int64, errType string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.TotalFailed++
+	s.TotalProcessed++
 
 	cs := s.perChat(chatID)
 	cs.Failed++
@@ -200,16 +195,15 @@ func (s *Stats) Report() string {
 
 	var b strings.Builder
 
-	total := s.TotalProcessed
 	success := s.TotalSuccess
 	failed := s.TotalFailed
 
 	b.WriteString("📊 Статистика бота\n\n")
 	b.WriteString(fmt.Sprintf("Новых чатов: %d\n", s.NewChats))
-	b.WriteString(fmt.Sprintf("Обработано ссылок: %d\n", total))
-	if total > 0 {
-		succPct := float64(success) / float64(total) * 100
-		failPct := float64(failed) / float64(total) * 100
+	b.WriteString(fmt.Sprintf("Обработано: %d\n", s.TotalProcessed))
+	if outcomes := success + failed; outcomes > 0 {
+		succPct := float64(success) / float64(outcomes) * 100
+		failPct := float64(failed) / float64(outcomes) * 100
 		b.WriteString(fmt.Sprintf("Успешно: %d (%.1f%%)\n", success, succPct))
 		b.WriteString(fmt.Sprintf("Неуспешно: %d (%.1f%%)\n", failed, failPct))
 	}
@@ -245,11 +239,20 @@ func (s *Stats) Report() string {
 			k string
 			v int64
 		}
-		var sorted []kv
-		for k, v := range s.TopDomains {
+		merged := make(map[string]int64, len(s.TopDomains))
+		for d, v := range s.TopDomains {
+			merged[shortDomain(d)] += v
+		}
+		sorted := make([]kv, 0, len(merged))
+		for k, v := range merged {
 			sorted = append(sorted, kv{k, v})
 		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sort.Slice(sorted, func(i, j int) bool {
+			if sorted[i].v != sorted[j].v {
+				return sorted[i].v > sorted[j].v
+			}
+			return sorted[i].k < sorted[j].k
+		})
 		limit := 10
 		if len(sorted) < limit {
 			limit = len(sorted)
