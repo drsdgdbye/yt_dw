@@ -35,28 +35,24 @@ type Stats struct {
 	mu       sync.RWMutex
 	savePath string
 
-	NewChats          int64                `json:"new_chats"`
-	TotalProcessed    int64                `json:"total_processed"`
-	TotalSuccess      int64                `json:"total_success"`
-	TotalFailed       int64                `json:"total_failed"`
-	PerChat           map[int64]*ChatStats `json:"per_chat"`
-	TopDomains        map[string]int64     `json:"top_domains"`
-	UserDomains       map[string][]string  `json:"user_domains"`
-	ErrorStats        map[string]int64     `json:"error_stats"`
-	FileSizes         []int64              `json:"file_sizes"`
-	ProcessingTimesMs []int64              `json:"processing_times_ms"`
+	NewChats       int64                `json:"new_chats"`
+	TotalProcessed int64                `json:"total_processed"`
+	TotalSuccess   int64                `json:"total_success"`
+	TotalFailed    int64                `json:"total_failed"`
+	PerChat        map[int64]*ChatStats `json:"per_chat"`
+	TopDomains     map[string]int64     `json:"top_domains"`
+	UserDomains    map[string][]string  `json:"user_domains"`
+	ErrorStats     map[string]int64     `json:"error_stats"`
 }
 
 // New создаёт Stats, загружает существующие данные из savePath.
 func New(savePath string) *Stats {
 	s := &Stats{
-		savePath:          savePath,
-		PerChat:           make(map[int64]*ChatStats),
-		TopDomains:        make(map[string]int64),
-		UserDomains:       make(map[string][]string),
-		ErrorStats:        make(map[string]int64),
-		FileSizes:         make([]int64, 0),
-		ProcessingTimesMs: make([]int64, 0),
+		savePath:    savePath,
+		PerChat:     make(map[int64]*ChatStats),
+		TopDomains:  make(map[string]int64),
+		UserDomains: make(map[string][]string),
+		ErrorStats:  make(map[string]int64),
 	}
 	s.load()
 	return s
@@ -80,8 +76,8 @@ func (s *Stats) TrackChat(chatID int64, username string) {
 	s.perChat(chatID).Username = username
 }
 
-// IncrementSuccess фиксирует успешную обработку: чат, домен, размер файла, время.
-func (s *Stats) IncrementSuccess(chatID int64, domain string, fileSize, procTimeMs int64) {
+// IncrementSuccess фиксирует успешную обработку: чат и домен.
+func (s *Stats) IncrementSuccess(chatID int64, domain string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.TotalSuccess++
@@ -95,8 +91,6 @@ func (s *Stats) IncrementSuccess(chatID int64, domain string, fileSize, procTime
 		s.addUserDomain(chatID, cs.Username, domain)
 	}
 
-	s.FileSizes = append(s.FileSizes, fileSize)
-	s.ProcessingTimesMs = append(s.ProcessingTimesMs, procTimeMs)
 }
 
 // IncrementFailed фиксирует неуспешную обработку: чат и тип ошибки.
@@ -127,8 +121,6 @@ func (s *Stats) Reset() error {
 	s.TopDomains = make(map[string]int64)
 	s.UserDomains = make(map[string][]string)
 	s.ErrorStats = make(map[string]int64)
-	s.FileSizes = make([]int64, 0)
-	s.ProcessingTimesMs = make([]int64, 0)
 
 	return s.save()
 }
@@ -303,43 +295,7 @@ func (s *Stats) Report() string {
 		}
 	}
 
-	if len(s.FileSizes) > 0 {
-		var sum int64
-		for _, sz := range s.FileSizes {
-			sum += sz
-		}
-		avg := float64(sum) / float64(len(s.FileSizes))
-		b.WriteString(fmt.Sprintf("\nСредний размер файла: %.1f MB\n", avg/1024/1024))
-	}
-
-	if len(s.ProcessingTimesMs) > 0 {
-		var sum int64
-		for _, t := range s.ProcessingTimesMs {
-			sum += t
-		}
-		avg := float64(sum) / float64(len(s.ProcessingTimesMs))
-		median := s.median()
-
-		b.WriteString(fmt.Sprintf("Среднее время: %.1f сек\n", avg/1000))
-		b.WriteString(fmt.Sprintf("Медианное время: %.1f сек\n", float64(median)/1000))
-	}
-
 	return b.String()
-}
-
-// median вычисляет медиану ProcessingTimesMs (без блокировки — вызывает внутри Report).
-func (s *Stats) median() int64 {
-	n := len(s.ProcessingTimesMs)
-	if n == 0 {
-		return 0
-	}
-	tmp := make([]int64, n)
-	copy(tmp, s.ProcessingTimesMs)
-	sort.Slice(tmp, func(i, j int) bool { return tmp[i] < tmp[j] })
-	if n%2 == 0 {
-		return (tmp[n/2-1] + tmp[n/2]) / 2
-	}
-	return tmp[n/2]
 }
 
 // Save сохраняет статистику в JSON (атомарная запись через tmp + rename).
@@ -412,12 +368,6 @@ func (s *Stats) load() {
 	}
 	if s.ErrorStats == nil {
 		s.ErrorStats = make(map[string]int64)
-	}
-	if s.FileSizes == nil {
-		s.FileSizes = make([]int64, 0)
-	}
-	if s.ProcessingTimesMs == nil {
-		s.ProcessingTimesMs = make([]int64, 0)
 	}
 }
 

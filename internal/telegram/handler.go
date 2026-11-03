@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"yt_dw/internal/downloader"
 	"yt_dw/internal/filestore"
@@ -50,7 +48,6 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 		return
 	}
 
-	startTime := time.Now()
 	chatID := update.Message.Chat.ID
 
 	h.stats.TrackChat(chatID, senderUsername(update))
@@ -77,7 +74,7 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 	}
 
 	if code, ok := instagramPostCode(link); ok {
-		h.handlePost(ctx, b, chatID, msgID, link, code, domain, startTime)
+		h.handlePost(ctx, b, chatID, msgID, link, code, domain)
 		return
 	}
 
@@ -91,11 +88,11 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 		return
 	}
 
-	h.sendMedia(ctx, b, chatID, msgID, fileName, domain, startTime)
+	h.sendMedia(ctx, b, chatID, msgID, fileName, domain)
 }
 
 // handlePost обрабатывает пост Instagram: один элемент отправляет сразу, из нескольких предлагает выбрать.
-func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msgID int, link, code, domain string, startTime time.Time) {
+func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msgID int, link, code, domain string) {
 	items, err := h.downloader.List(ctx, link)
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
@@ -111,7 +108,7 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 	}
 
 	if len(items) == 1 {
-		h.sendItem(ctx, b, chatID, msgID, link, 1, domain, startTime)
+		h.sendItem(ctx, b, chatID, msgID, link, 1, domain)
 		return
 	}
 
@@ -119,7 +116,7 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 }
 
 // sendItem скачивает элемент поста и отправляет его.
-func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID int, link string, index int, domain string, startTime time.Time) bool {
+func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID int, link string, index int, domain string) bool {
 	fileName, err := h.downloadByLink(ctx, b, chatID, msgID, link, index)
 	if err != nil {
 		h.stats.IncrementFailed(chatID, downloadErrorCode(err))
@@ -130,7 +127,7 @@ func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID
 		return false
 	}
 
-	return h.sendMedia(ctx, b, chatID, msgID, fileName, domain, startTime)
+	return h.sendMedia(ctx, b, chatID, msgID, fileName, domain)
 }
 
 // sendAllItems скачивает и отправляет все элементы поста по порядку.
@@ -146,7 +143,7 @@ func (h *Handler) sendAllItems(ctx context.Context, b BotClient, chatID int64, m
 	sent := 0
 	for _, item := range items {
 		EditMessage(ctx, b, chatID, msgID, fmt.Sprintf("Скачиваю %d из %d...", item.Index, len(items)))
-		if h.sendItem(ctx, b, chatID, msgID, link, item.Index, domain, time.Now()) {
+		if h.sendItem(ctx, b, chatID, msgID, link, item.Index, domain) {
 			sent++
 		}
 	}
@@ -223,7 +220,7 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 		return
 	}
 
-	h.sendItem(ctx, b, chatID, msgID, link, index, extractDomain(link), time.Now())
+	h.sendItem(ctx, b, chatID, msgID, link, index, extractDomain(link))
 }
 
 // Stats — обработчик /stats. Выдаёт отчёт статистики только администраторам.
@@ -341,7 +338,7 @@ func downloadErrorCode(err error) string {
 }
 
 // sendMedia открывает файл, отправляет фото или видео и обновляет статистику.
-func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgID int, fileName, domain string, startTime time.Time) bool {
+func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgID int, fileName, domain string) bool {
 	if fileName == "" || strings.HasSuffix(fileName, ".part") {
 		EditMessage(ctx, b, chatID, msgID, "Не удалось скачать медиа 😢")
 		slog.ErrorContext(ctx, "failing download media", "fileName", fileName)
@@ -365,13 +362,6 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 		return false
 	}
 	defer file.Close()
-
-	var fileSize int64
-	if f, ok := file.(interface{ Stat() (os.FileInfo, error) }); ok {
-		if fi, err := f.Stat(); err == nil {
-			fileSize = fi.Size()
-		}
-	}
 
 	EditMessage(ctx, b, chatID, msgID, "Отправляю...")
 
@@ -397,8 +387,7 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 
 	EditMessage(ctx, b, chatID, msgID, "🎉")
 
-	procTimeMs := time.Since(startTime).Milliseconds()
-	h.stats.IncrementSuccess(chatID, domain, fileSize, procTimeMs)
+	h.stats.IncrementSuccess(chatID, domain)
 
 	if err := h.store.Remove(fn); err != nil {
 		slog.ErrorContext(ctx, "removing file", "error", err, "fileName", fn)

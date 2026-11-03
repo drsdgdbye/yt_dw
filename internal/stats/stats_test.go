@@ -29,8 +29,8 @@ func TestIncrementNewChats(t *testing.T) {
 
 func TestIncrementSuccess(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementSuccess(1, "youtube.com", 10*1024*1024, 5000)
-	s.IncrementSuccess(1, "youtube.com", 20*1024*1024, 3000)
+	s.IncrementSuccess(1, "youtube.com")
+	s.IncrementSuccess(1, "youtube.com")
 
 	if s.TotalSuccess != 2 {
 		t.Errorf("expected 2, got %d", s.TotalSuccess)
@@ -40,12 +40,6 @@ func TestIncrementSuccess(t *testing.T) {
 	}
 	if s.TopDomains["youtube.com"] != 2 {
 		t.Errorf("expected 2, got %d", s.TopDomains["youtube.com"])
-	}
-	if len(s.FileSizes) != 2 {
-		t.Errorf("expected 2 file sizes, got %d", len(s.FileSizes))
-	}
-	if len(s.ProcessingTimesMs) != 2 {
-		t.Errorf("expected 2 times, got %d", len(s.ProcessingTimesMs))
 	}
 	cs := s.PerChat[1]
 	if cs == nil {
@@ -78,9 +72,9 @@ func TestIncrementFailed(t *testing.T) {
 
 func TestPerChatStats(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
 	s.IncrementFailed(1, "err1")
-	s.IncrementSuccess(2, "vimeo.com", 200, 2000)
+	s.IncrementSuccess(2, "vimeo.com")
 
 	cs1 := s.PerChat[1]
 	if cs1.Success != 1 || cs1.Failed != 1 {
@@ -95,7 +89,7 @@ func TestPerChatStats(t *testing.T) {
 func TestReport(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.IncrementNewChats()
-	s.IncrementSuccess(1, "youtube.com", 15*1024*1024, 4000)
+	s.IncrementSuccess(1, "youtube.com")
 	s.IncrementFailed(1, "invalid_url")
 
 	report := s.Report()
@@ -107,8 +101,6 @@ func TestReport(t *testing.T) {
 		"Неуспешно: 1 (50.0%)",
 		"youtube: 1",
 		"invalid_url: 1",
-		"Средний размер файла: 15.0 MB",
-		"Среднее время: 4.0 сек",
 	}
 	for _, check := range checks {
 		if !contains(report, check) {
@@ -125,36 +117,13 @@ func TestReportEmpty(t *testing.T) {
 	}
 }
 
-func TestMedianOdd(t *testing.T) {
-	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.ProcessingTimesMs = []int64{1, 3, 2}
-	if got := s.median(); got != 2 {
-		t.Errorf("expected 2, got %d", got)
-	}
-}
-
-func TestMedianEven(t *testing.T) {
-	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.ProcessingTimesMs = []int64{4, 1, 3, 2}
-	if got := s.median(); got != 2 {
-		t.Errorf("expected 2, got %d", got)
-	}
-}
-
-func TestMedianEmpty(t *testing.T) {
-	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	if got := s.median(); got != 0 {
-		t.Errorf("expected 0, got %d", got)
-	}
-}
-
 func TestSaveAndLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stats.json")
 
 	s1 := New(path)
 	s1.IncrementNewChats()
 	s1.TrackChat(1, "vasya")
-	s1.IncrementSuccess(1, "example.com", 100, 500)
+	s1.IncrementSuccess(1, "example.com")
 	s1.IncrementFailed(1, "err_type")
 
 	if err := s1.Save(); err != nil {
@@ -187,9 +156,6 @@ func TestSaveAndLoad(t *testing.T) {
 	if s2.ErrorStats["err_type"] != 1 {
 		t.Errorf("ErrorStats: expected 1, got %d", s2.ErrorStats["err_type"])
 	}
-	if len(s2.FileSizes) != 1 || s2.FileSizes[0] != 100 {
-		t.Errorf("FileSizes: expected [100], got %v", s2.FileSizes)
-	}
 }
 
 func TestLoadNonExistent(t *testing.T) {
@@ -209,7 +175,7 @@ func TestConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			s.IncrementNewChats()
-			s.IncrementSuccess(1, "youtube.com", 100, 1000)
+			s.IncrementSuccess(1, "youtube.com")
 			s.IncrementFailed(1, "err")
 		}()
 	}
@@ -284,7 +250,7 @@ func TestLoad_CorruptJSON(t *testing.T) {
 
 func TestLoad_NilMaps(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nil_maps.json")
-	jsonData := `{"new_chats": 5, "per_chat": null, "top_domains": null, "user_domains": null, "error_stats": null, "file_sizes": null, "processing_times_ms": null}`
+	jsonData := `{"new_chats": 5, "per_chat": null, "top_domains": null, "user_domains": null, "error_stats": null}`
 	if err := os.WriteFile(path, []byte(jsonData), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -303,12 +269,6 @@ func TestLoad_NilMaps(t *testing.T) {
 	}
 	if s.ErrorStats == nil {
 		t.Error("ErrorStats should be initialized")
-	}
-	if s.FileSizes == nil {
-		t.Error("FileSizes should be initialized")
-	}
-	if s.ProcessingTimesMs == nil {
-		t.Error("ProcessingTimesMs should be initialized")
 	}
 }
 
@@ -340,7 +300,7 @@ func TestReport_NilPerChatValues(t *testing.T) {
 func TestPerChat_ExistingNilValue(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.PerChat[1] = nil
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
 	cs := s.PerChat[1]
 	if cs == nil || cs.Success != 1 {
 		t.Errorf("expected recreated chat stats, got %v", cs)
@@ -361,7 +321,7 @@ func TestReport_NoProcessed(t *testing.T) {
 
 func TestIncrementSuccess_EmptyDomain(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementSuccess(1, "", 100, 1000)
+	s.IncrementSuccess(1, "")
 	if s.TotalSuccess != 1 {
 		t.Errorf("expected 1, got %d", s.TotalSuccess)
 	}
@@ -385,7 +345,7 @@ func TestReport_TopDomainsLimit(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	for i := 0; i < 15; i++ {
 		domain := string(rune('a' + i)) + ".com"
-		s.IncrementSuccess(1, domain, 100, 1000)
+		s.IncrementSuccess(1, domain)
 	}
 	report := s.Report()
 
@@ -403,8 +363,8 @@ func TestReport_TopDomainsLimit(t *testing.T) {
 
 func TestReport_TopDomainsLessThanLimit(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementSuccess(1, "example.com", 100, 1000)
-	s.IncrementSuccess(1, "test.com", 200, 2000)
+	s.IncrementSuccess(1, "example.com")
+	s.IncrementSuccess(1, "test.com")
 	report := s.Report()
 	if !contains(report, "example: 1") {
 		t.Errorf("expected example in report: %s", report)
@@ -416,9 +376,9 @@ func TestReport_TopDomainsLessThanLimit(t *testing.T) {
 
 func TestReport_TopDomainsMerge(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
-	s.IncrementSuccess(1, "www.instagram.com", 100, 1000)
-	s.IncrementSuccess(1, "instagram.com", 100, 1000)
-	s.IncrementSuccess(1, "vm.tiktok.com", 100, 1000)
+	s.IncrementSuccess(1, "www.instagram.com")
+	s.IncrementSuccess(1, "instagram.com")
+	s.IncrementSuccess(1, "vm.tiktok.com")
 
 	report := s.Report()
 	if !contains(report, "instagram: 2") {
@@ -435,7 +395,7 @@ func TestReport_TopDomainsMerge(t *testing.T) {
 func TestReport_MultipleChats(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	for id := int64(1); id <= 3; id++ {
-		s.IncrementSuccess(id, "example.com", 100, 1000)
+		s.IncrementSuccess(id, "example.com")
 		s.IncrementFailed(id, "err")
 	}
 	report := s.Report()
@@ -486,10 +446,10 @@ func TestTrackChat(t *testing.T) {
 func TestIncrementSuccess_UserDomains(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.TrackChat(1, "vasya")
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
-	s.IncrementSuccess(1, "tiktok.com", 100, 1000)
-	s.IncrementSuccess(2, "example.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
+	s.IncrementSuccess(1, "youtube.com")
+	s.IncrementSuccess(1, "tiktok.com")
+	s.IncrementSuccess(2, "example.com")
 
 	if got := s.UserDomains["@vasya"]; len(got) != 2 {
 		t.Errorf("expected 2 unique domains for @vasya, got %v", got)
@@ -502,8 +462,8 @@ func TestIncrementSuccess_UserDomains(t *testing.T) {
 func TestReport_Username(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.TrackChat(1, "vasya")
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
-	s.IncrementSuccess(2, "vimeo.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
+	s.IncrementSuccess(2, "vimeo.com")
 
 	report := s.Report()
 	if !contains(report, "@vasya: 1 / 0") {
@@ -517,9 +477,9 @@ func TestReport_Username(t *testing.T) {
 func TestReport_UserDomains(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "stats.json"))
 	s.TrackChat(1, "vasya")
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
-	s.IncrementSuccess(1, "tiktok.com", 100, 1000)
-	s.IncrementSuccess(1, "www.instagram.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
+	s.IncrementSuccess(1, "tiktok.com")
+	s.IncrementSuccess(1, "www.instagram.com")
 
 	report := s.Report()
 	if !contains(report, "— Домены по пользователям —") {
@@ -555,7 +515,7 @@ func TestReport_UserDomainsLimits(t *testing.T) {
 		id := int64(i + 1)
 		s.TrackChat(id, fmt.Sprintf("u%02d", i))
 		for j := 0; j < 12; j++ {
-			s.IncrementSuccess(id, fmt.Sprintf("d%02d.com", j), 100, 1000)
+		s.IncrementSuccess(id, fmt.Sprintf("d%02d.com", j))
 		}
 	}
 
@@ -573,7 +533,7 @@ func TestReset(t *testing.T) {
 	s := New(path)
 	s.IncrementNewChats()
 	s.TrackChat(1, "vasya")
-	s.IncrementSuccess(1, "youtube.com", 100, 1000)
+	s.IncrementSuccess(1, "youtube.com")
 	s.IncrementFailed(1, "invalid_url")
 
 	if err := s.Reset(); err != nil {
@@ -585,9 +545,6 @@ func TestReset(t *testing.T) {
 	}
 	if len(s.PerChat) != 0 || len(s.TopDomains) != 0 || len(s.UserDomains) != 0 || len(s.ErrorStats) != 0 {
 		t.Errorf("maps not reset: %+v", s)
-	}
-	if len(s.FileSizes) != 0 || len(s.ProcessingTimesMs) != 0 {
-		t.Errorf("slices not reset: %+v", s)
 	}
 
 	s2 := New(path)

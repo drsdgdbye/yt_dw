@@ -244,7 +244,7 @@ func TestHandler_sendMedia_EmptyFileName(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, &mockFileStore{})
-	h.sendMedia(context.Background(), b, 100, 1, "", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "", "")
 }
 
 func TestHandler_sendMedia_PartFile(t *testing.T) {
@@ -257,7 +257,7 @@ func TestHandler_sendMedia_PartFile(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, &mockFileStore{})
-	h.sendMedia(context.Background(), b, 100, 1, "video.part", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.part", "")
 }
 
 func TestHandler_sendMedia_FileNotFound(t *testing.T) {
@@ -275,7 +275,7 @@ func TestHandler_sendMedia_FileNotFound(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 }
 
 func TestHandler_sendMedia_SendFails(t *testing.T) {
@@ -294,7 +294,7 @@ func TestHandler_sendMedia_SendFails(t *testing.T) {
 	}
 	fs := &mockFileStore{}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 
 	if len(edits) < 2 || edits[len(edits)-1] != "Не удалось отправить видео 😢" {
 		t.Errorf("expected error edit, got %v", edits)
@@ -329,7 +329,7 @@ func TestHandler_sendMedia_Success(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 
 	if len(edits) < 2 || edits[len(edits)-1] != "🎉" {
 		t.Errorf("expected 🎉 as last edit, got %v", edits)
@@ -357,7 +357,7 @@ func TestHandler_sendMedia_RemoveError(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 }
 
 func TestHandler_downloadByLink_Success(t *testing.T) {
@@ -503,7 +503,7 @@ func TestHandler_sendMedia_Success_WithFileSize(t *testing.T) {
 		removeFn: func(name string) error { return nil },
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "", time.Time{})
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 
 	if len(edits) < 2 || edits[len(edits)-1] != "🎉" {
 		t.Errorf("expected 🎉 as last edit, got %v", edits)
@@ -851,7 +851,7 @@ func TestHandler_ResetStats_AccessDenied(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementSuccess(1, "youtube.com", 100, 1000)
+	st.IncrementSuccess(1, "youtube.com")
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
@@ -877,7 +877,7 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementSuccess(1, "youtube.com", 100, 1000)
+	st.IncrementSuccess(1, "youtube.com")
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
