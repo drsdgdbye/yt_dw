@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"yt_dw/internal/bans"
 	"yt_dw/internal/downloader"
 	"yt_dw/internal/filestore"
 	"yt_dw/internal/stats"
@@ -45,7 +46,7 @@ func (s *statReadCloser) Stat() (os.FileInfo, error) {
 func newTestHandler(t *testing.T, d downloader.Downloader, s filestore.FileStore) *Handler {
 	t.Helper()
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	return NewHandler(d, s, st, nil)
+	return NewHandler(d, s, st, nil, nil)
 }
 
 func TestHandler_Start_NilMessage(t *testing.T) {
@@ -556,7 +557,7 @@ func TestHandler_Link_SizeLimit(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	h := NewHandler(dl, &mockFileStore{}, st, nil)
+	h := NewHandler(dl, &mockFileStore{}, st, nil, nil)
 	h.Link(context.Background(), b, &models.Update{
 		Message: &models.Message{Text: "https://de.pornhub.org/view_video.php?viewkey=6a9db14a3c652"},
 	})
@@ -582,7 +583,7 @@ func TestHandler_Link_TracksUsername(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil)
+	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil, nil)
 	h.Link(context.Background(), b, &models.Update{
 		Message: &models.Message{
 			Chat: models.Chat{ID: 100},
@@ -852,7 +853,7 @@ func TestHandler_ResetStats_AccessDenied(t *testing.T) {
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
 	st.IncrementSuccess(1, "youtube.com")
-	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
+	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
 			From: &models.User{ID: 999},
@@ -878,7 +879,7 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
 	st.IncrementSuccess(1, "youtube.com")
-	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, []int64{42})
+	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
 			From: &models.User{ID: 42},
@@ -891,5 +892,68 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 	}
 	if st.TotalProcessed != 0 {
 		t.Errorf("stats not reset, got %d", st.TotalProcessed)
+	}
+}
+
+func TestBanMiddleware(t *testing.T) {
+	bl, err := bans.New(filepath.Join(t.TempDir(), "bans.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bl.BanUser(10); err != nil {
+		t.Fatal(err)
+	}
+	if err := bl.BanChat(-100); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(&mockDownloader{}, &mockFileStore{}, stats.New(filepath.Join(t.TempDir(), "stats.json")), bl, []int64{99})
+	called := 0
+	next := h.BanMiddleware(func(ctx context.Context, b *bot.Bot, update *models.Update) {
+		called++
+	})
+
+	next(context.Background(), nil, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 10}, Chat: models.Chat{ID: 1},
+	}})
+	next(context.Background(), nil, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 11}, Chat: models.Chat{ID: -100},
+	}})
+	next(context.Background(), nil, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 99}, Chat: models.Chat{ID: -100},
+	}})
+	next(context.Background(), nil, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 11}, Chat: models.Chat{ID: 1},
+	}})
+
+	if called != 2 {
+		t.Errorf("downstream calls = %d, want 2", called)
+	}
+}
+
+func TestHandler_BanUserAndList(t *testing.T) {
+	bl, err := bans.New(filepath.Join(t.TempDir(), "bans.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	b := &mockBot{sendMessageFn: func(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error) {
+		sent = append(sent, params.Text)
+		return &models.Message{}, nil
+	}}
+	h := NewHandler(&mockDownloader{}, &mockFileStore{}, stats.New(filepath.Join(t.TempDir(), "stats.json")), bl, []int64{42})
+
+	h.BanUser(context.Background(), b, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}, Text: "/banuser 10",
+	}})
+	h.BanList(context.Background(), b, &models.Update{Message: &models.Message{
+		From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}, Text: "/banlist",
+	}})
+
+	if !bl.IsUserBanned(10) {
+		t.Fatal("expected user to be banned")
+	}
+	if len(sent) != 2 || sent[0] != "Пользователь заблокирован: 10." || !strings.Contains(sent[1], "10") {
+		t.Errorf("messages = %v", sent)
 	}
 }

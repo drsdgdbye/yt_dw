@@ -16,6 +16,9 @@ Limits: ≤720p, ≤50MB, mp4 without re-encoding; powered by yt-dlp
 - `/start` — greeting
 - `/stats` — statistics (admins only, see `admin_ids`)
 - `/resetstats` — reset statistics (admins only)
+- `/banuser <user_id>` / `/unbanuser <user_id>` — manage blocked users (admins only)
+- `/banchat <chat_id>` / `/unbanchat <chat_id>` — manage blocked chats (admins only)
+- `/banlist` — show blocked users and chats (admins only)
 - send a link — download and delivery of the video
 
 ## Quick start (Docker, ghcr.io)
@@ -75,3 +78,7 @@ Volume `/var/tmp/yt_dw` — downloaded files and `stats.json`.
 media), successes/errors (per chat), top domains and domains per user.
 Auto-saved every 30s and on shutdown; used by the `/stats` command and reset by
 `/resetstats`.
+
+`bans.json` — persistent lists of blocked user and chat IDs. Blocked updates
+are ignored silently; administrators can manage the lists with the ban
+commands above.

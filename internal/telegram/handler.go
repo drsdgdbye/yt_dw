@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"yt_dw/internal/bans"
 	"yt_dw/internal/downloader"
 	"yt_dw/internal/filestore"
 	"yt_dw/internal/stats"
@@ -24,12 +25,57 @@ type Handler struct {
 	downloader downloader.Downloader
 	store      filestore.FileStore
 	stats      *stats.Stats
+	bans       *bans.BanList
 	adminIDs   []int64
 }
 
 // NewHandler создаёт Handler с переданными зависимостями.
-func NewHandler(d downloader.Downloader, s filestore.FileStore, st *stats.Stats, adminIDs []int64) *Handler {
-	return &Handler{downloader: d, store: s, stats: st, adminIDs: adminIDs}
+func NewHandler(d downloader.Downloader, s filestore.FileStore, st *stats.Stats, bl *bans.BanList, adminIDs []int64) *Handler {
+	return &Handler{downloader: d, store: s, stats: st, bans: bl, adminIDs: adminIDs}
+}
+
+// BanMiddleware молча блокирует пользователей и чаты из BanList.
+// Администраторы всегда проходят проверку, чтобы снять блокировку.
+func (h *Handler) BanMiddleware(next bot.HandlerFunc) bot.HandlerFunc {
+	return func(ctx context.Context, b *bot.Bot, update *models.Update) {
+		userID, chatID, hasIdentity := updateIdentity(update)
+		if hasIdentity && h.isAdmin(userID) {
+			next(ctx, b, update)
+			return
+		}
+		if h.bans != nil && hasIdentity {
+			if (userID != 0 && h.bans.IsUserBanned(userID)) || h.bans.IsChatBanned(chatID) {
+				return
+			}
+		}
+		next(ctx, b, update)
+	}
+}
+
+func updateIdentity(update *models.Update) (userID, chatID int64, ok bool) {
+	if update == nil {
+		return 0, 0, false
+	}
+	if update.Message != nil {
+		chatID = update.Message.Chat.ID
+		if update.Message.From != nil {
+			userID = update.Message.From.ID
+		}
+		return userID, chatID, userID != 0 || chatID != 0
+	}
+	if update.CallbackQuery != nil {
+		userID = update.CallbackQuery.From.ID
+		if update.CallbackQuery.Message.Message != nil {
+			chatID = update.CallbackQuery.Message.Message.Chat.ID
+		} else if update.CallbackQuery.Message.InaccessibleMessage != nil {
+			chatID = update.CallbackQuery.Message.InaccessibleMessage.Chat.ID
+		}
+		return userID, chatID, userID != 0 || chatID != 0
+	}
+	if update.ChannelPost != nil {
+		return 0, update.ChannelPost.Chat.ID, update.ChannelPost.Chat.ID != 0
+	}
+	return 0, 0, false
 }
 
 // Start — обработчик /start. Отвечает приветствием и считает новый чат.
@@ -256,6 +302,204 @@ func (h *Handler) ResetStats(ctx context.Context, b BotClient, update *models.Up
 	}
 
 	SendMessage(ctx, b, update.Message.Chat.ID, "Статистика обнулена.")
+}
+
+// BanUser блокирует пользователя по команде /banuser.
+func (h *Handler) BanUser(ctx context.Context, b BotClient, update *models.Update) {
+	args, ok := h.adminCommand(ctx, b, update)
+	if !ok {
+		return
+	}
+	if len(args) != 1 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Формат: /banuser <user_id>.")
+		return
+	}
+
+	userID, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || userID <= 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Укажи числовой user ID.")
+		return
+	}
+	if h.isAdmin(userID) {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Нельзя заблокировать администратора.")
+		return
+	}
+
+	alreadyBanned := h.bans.IsUserBanned(userID)
+	if err := h.bans.BanUser(userID); err != nil {
+		slog.ErrorContext(ctx, "banning user", "error", err, "userID", userID)
+		SendMessage(ctx, b, update.Message.Chat.ID, "Пользователь заблокирован в памяти, но сохранить блокировку не удалось.")
+		return
+	}
+	if alreadyBanned {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Пользователь уже заблокирован.")
+		return
+	}
+	SendMessage(ctx, b, update.Message.Chat.ID, fmt.Sprintf("Пользователь заблокирован: %d.", userID))
+}
+
+// UnbanUser разблокирует пользователя по команде /unbanuser.
+func (h *Handler) UnbanUser(ctx context.Context, b BotClient, update *models.Update) {
+	args, ok := h.adminCommand(ctx, b, update)
+	if !ok {
+		return
+	}
+	if len(args) != 1 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Формат: /unbanuser <user_id>.")
+		return
+	}
+
+	userID, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || userID <= 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Укажи числовой user ID.")
+		return
+	}
+	wasBanned := h.bans.IsUserBanned(userID)
+	if err := h.bans.UnbanUser(userID); err != nil {
+		slog.ErrorContext(ctx, "unbanning user", "error", err, "userID", userID)
+		SendMessage(ctx, b, update.Message.Chat.ID, "Пользователь разблокирован в памяти, но сохранить изменение не удалось.")
+		return
+	}
+	if !wasBanned {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Пользователь не был заблокирован.")
+		return
+	}
+	SendMessage(ctx, b, update.Message.Chat.ID, fmt.Sprintf("Пользователь разблокирован: %d.", userID))
+}
+
+// BanChat блокирует чат по команде /banchat.
+func (h *Handler) BanChat(ctx context.Context, b BotClient, update *models.Update) {
+	args, ok := h.adminCommand(ctx, b, update)
+	if !ok {
+		return
+	}
+	if len(args) != 1 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Формат: /banchat <chat_id>.")
+		return
+	}
+
+	chatID, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || chatID == 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Укажи числовой chat ID.")
+		return
+	}
+	alreadyBanned := h.bans.IsChatBanned(chatID)
+	if err := h.bans.BanChat(chatID); err != nil {
+		slog.ErrorContext(ctx, "banning chat", "error", err, "chatID", chatID)
+		SendMessage(ctx, b, update.Message.Chat.ID, "Чат заблокирован в памяти, но сохранить блокировку не удалось.")
+		return
+	}
+	if alreadyBanned {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Чат уже заблокирован.")
+		return
+	}
+	SendMessage(ctx, b, update.Message.Chat.ID, fmt.Sprintf("Чат заблокирован: %d.", chatID))
+}
+
+// UnbanChat разблокирует чат по команде /unbanchat.
+func (h *Handler) UnbanChat(ctx context.Context, b BotClient, update *models.Update) {
+	args, ok := h.adminCommand(ctx, b, update)
+	if !ok {
+		return
+	}
+	if len(args) != 1 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Формат: /unbanchat <chat_id>.")
+		return
+	}
+
+	chatID, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || chatID == 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Укажи числовой chat ID.")
+		return
+	}
+	wasBanned := h.bans.IsChatBanned(chatID)
+	if err := h.bans.UnbanChat(chatID); err != nil {
+		slog.ErrorContext(ctx, "unbanning chat", "error", err, "chatID", chatID)
+		SendMessage(ctx, b, update.Message.Chat.ID, "Чат разблокирован в памяти, но сохранить изменение не удалось.")
+		return
+	}
+	if !wasBanned {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Чат не был заблокирован.")
+		return
+	}
+	SendMessage(ctx, b, update.Message.Chat.ID, fmt.Sprintf("Чат разблокирован: %d.", chatID))
+}
+
+// BanList показывает списки заблокированных пользователей и чатов.
+func (h *Handler) BanList(ctx context.Context, b BotClient, update *models.Update) {
+	args, ok := h.adminCommand(ctx, b, update)
+	if !ok {
+		return
+	}
+	if len(args) != 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Формат: /banlist.")
+		return
+	}
+	users := h.bans.Users()
+	chats := h.bans.Chats()
+	if len(users) == 0 && len(chats) == 0 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Список блокировок пуст.")
+		return
+	}
+
+	var text strings.Builder
+	text.WriteString("Заблокированные пользователи:\n")
+	if len(users) == 0 {
+		text.WriteString("нет\n")
+	} else {
+		for _, id := range users {
+			text.WriteString(fmt.Sprintf("%d\n", id))
+		}
+	}
+
+	text.WriteString("\nЗаблокированные чаты:\n")
+	if len(chats) == 0 {
+		text.WriteString("нет\n")
+	} else {
+		for _, id := range chats {
+			text.WriteString(fmt.Sprintf("%d\n", id))
+		}
+	}
+
+	sendTextChunks(ctx, b, update.Message.Chat.ID, strings.TrimSpace(text.String()))
+}
+
+func (h *Handler) adminCommand(ctx context.Context, b BotClient, update *models.Update) ([]string, bool) {
+	if update.Message == nil || update.Message.From == nil {
+		return nil, false
+	}
+	if !h.isAdmin(update.Message.From.ID) {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Access denied.")
+		return nil, false
+	}
+	if h.bans == nil {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Список блокировок недоступен.")
+		return nil, false
+	}
+	return commandArgs(update.Message.Text), true
+}
+
+func commandArgs(text string) []string {
+	parts := strings.Fields(text)
+	if len(parts) <= 1 {
+		return nil
+	}
+	return parts[1:]
+}
+
+func sendTextChunks(ctx context.Context, b BotClient, chatID int64, text string) {
+	const maxMessageLength = 4096
+	for len(text) > maxMessageLength {
+		cut := strings.LastIndexByte(text[:maxMessageLength], '\n')
+		if cut <= 0 {
+			cut = maxMessageLength
+		}
+		SendMessage(ctx, b, chatID, text[:cut])
+		text = strings.TrimLeft(text[cut:], "\n")
+	}
+	if text != "" {
+		SendMessage(ctx, b, chatID, text)
+	}
 }
 
 // isAdmin проверяет, есть ли userID в списке администраторов.

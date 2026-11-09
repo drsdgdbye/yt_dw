@@ -14,8 +14,8 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 ## Устройство
 
-- `main.go` собирает цепочку: `config` → `logger` → `downloader.New("script/yt_dw.sh")` → `filestore.New("/var/tmp/yt_dw/")` → `stats.New("/var/tmp/yt_dw/stats.json")` → `telegram.NewHandler(...)` → long-polling `go-telegram/bot` (`/start`, `/stats`, `/resetstats`, префикс `https://`, callback `ig:`, default).
-- Пакеты по домену: `internal/downloader` (запуск скрипта), `internal/filestore`, `internal/stats` (JSON, автосейв раз в 30 с и по ctx; username и домены по юзерам для `/stats`; «Обработано» = успешно + неуспешно, каждый элемент карусели — отдельная обработка), `internal/telegram` (handler/client/messages), `internal/validator`, `internal/logger`.
+- `main.go` собирает цепочку: `config` → `logger` → `downloader.New("script/yt_dw.sh")` → `filestore.New("/var/tmp/yt_dw/")` → `stats.New("/var/tmp/yt_dw/stats.json")` → `bans.New("/var/tmp/yt_dw/bans.json")` → `telegram.NewHandler(...)` → long-polling `go-telegram/bot` (`/start`, `/stats`, `/resetstats`, `/banuser`, `/unbanuser`, `/banchat`, `/unbanchat`, `/banlist`, префикс `https://`, callback `ig:`, default).
+- Пакеты по домену: `internal/bans` (постоянные списки заблокированных пользователей/чатов), `internal/downloader` (запуск скрипта), `internal/filestore`, `internal/stats` (JSON, автосейв раз в 30 с и по ctx; username и домены по юзерам для `/stats`; «Обработано» = успешно + неуспешно, каждый элемент карусели — отдельная обработка), `internal/telegram` (handler/client/messages), `internal/validator`, `internal/logger`.
 - `telegram.BotClient` — интерфейс для ручных моков (`mock_test.go`); `downloader.Downloader` и `filestore.FileStore` — интерфейсы, которые потребляет `telegram`.
 
 ## Контракт Go ↔ yt_dw.sh
@@ -31,6 +31,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 - `application.yaml`: `telegram.token`, `telegram.admin_ids`, `log.level`, `log.format`. Env `TELEGRAM_TOKEN` и `TELEGRAM_ADMIN_IDS` (через запятую) переопределяют YAML.
 - `application.dev.yaml` и `script/cookies.txt` в gitignore — секреты не коммитить.
+- `bans.json` хранится в `/var/tmp/yt_dw` и управляется только администраторами. Администраторы проходят ban middleware, чтобы снять блокировку из заблокированного чата.
 
 ## Docker и CI
 
