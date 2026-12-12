@@ -125,7 +125,7 @@ func TestSavedJSONIsSorted(t *testing.T) {
 	}
 }
 
-func TestSaveFailureKeepsBanInMemory(t *testing.T) {
+func TestSaveFailureRollsBackBan(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocked", "bans.json")
 	b, err := New(path)
@@ -138,8 +138,47 @@ func TestSaveFailureKeepsBanInMemory(t *testing.T) {
 	if err := b.BanUser(42); err == nil {
 		t.Fatal("expected save error")
 	}
-	if !b.IsUserBanned(42) {
-		t.Fatal("ban should remain active in memory")
+	if b.IsUserBanned(42) {
+		t.Fatal("failed ban remained active in memory")
+	}
+}
+
+func TestSaveFailureRollsBackUnban(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bans.json")
+	b, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.BanChat(-42); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UnbanChat(-42); err == nil || !b.IsChatBanned(-42) {
+		t.Fatalf("failed unban must preserve the ban: %v", err)
+	}
+	loaded, err := New(path)
+	if err != nil || !loaded.IsChatBanned(-42) {
+		t.Fatalf("failed unban must preserve the saved ban: %v", err)
+	}
+}
+
+func TestRejectInvalidBanFile(t *testing.T) {
+	for _, data := range []string{
+		`null`, `{}`, `{"users":[]}`, `{"users":null,"chats":[]}`,
+		`{"users":[],"chats":[],"chat":[]}`, `{"users":[-1],"chats":[]}`,
+		`{"users":[],"chats":[0]}`, `{"users":[],"chats":[]} {}`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bans.json")
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := New(path); err == nil {
+				t.Fatal("accepted invalid ban file")
+			}
+		})
 	}
 }
 

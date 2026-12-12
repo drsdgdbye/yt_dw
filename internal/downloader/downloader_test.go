@@ -8,6 +8,46 @@ import (
 	"testing"
 )
 
+func TestDownloadCleanupKeepsPersistentFiles(t *testing.T) {
+	root := t.TempDir()
+	media := filepath.Join(root, "media")
+	for _, id := range []string{"bans", "stats", "cookies"} {
+		t.Run(id, func(t *testing.T) {
+			ext := ".json"
+			if id == "cookies" {
+				ext = ".txt"
+			}
+			state := filepath.Join(root, id+ext)
+			if err := os.WriteFile(state, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			writeScript(t, bin, "ping", "#!/bin/bash\nexit 0\n")
+			writeScript(t, bin, "yt-dlp", `#!/bin/bash
+case "$*" in
+  *'[ID]:'*) printf '[ID]: %s.mp4\n' "$TEST_MEDIA_ID" ;;
+  *'[SIZE]:'*) printf '[SIZE]: test|NA|NA|NA|NA\n' ;;
+  *) printf 'partial' > "$SAVE_DIR/$TEST_MEDIA_ID.mp4.part"; exit 1 ;;
+esac
+`)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("TEST_MEDIA_ID", id)
+			t.Setenv("SAVE_DIR", root)
+			_, err := New("../../script/yt_dw.sh", media).Download(context.Background(), "https://example.com/video", nil)
+			var scriptErr *ScriptError
+			if !errors.As(err, &scriptErr) || scriptErr.Code != "yt_dlp_error" {
+				t.Fatalf("expected download failure, got %v", err)
+			}
+			if data, err := os.ReadFile(state); err != nil || string(data) != "keep" {
+				t.Fatalf("persistent file changed: %q, %v", data, err)
+			}
+			if files, err := os.ReadDir(media); err != nil || len(files) != 0 {
+				t.Fatalf("media cleanup failed: %v, %v", files, err)
+			}
+		})
+	}
+}
+
 func writeScript(t *testing.T, dir, name, content string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -23,7 +63,7 @@ func TestDownload_Success(t *testing.T) {
 echo "[ID]: video.mp4"
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +82,7 @@ echo "[ID]: result.mp4"
 `)
 
 	var progressMsgs []string
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", func(msg string) {
 		progressMsgs = append(progressMsgs, msg)
 	})
@@ -70,7 +110,7 @@ echo "[INFO]: Something went wrong"
 exit 1
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	_, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err == nil {
 		t.Fatal("expected error for failing script")
@@ -78,7 +118,7 @@ exit 1
 }
 
 func TestDownload_ScriptNotFound(t *testing.T) {
-	d := New("/nonexistent/script.sh")
+	d := New("/nonexistent/script.sh", t.TempDir())
 	_, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err == nil {
 		t.Fatal("expected error for nonexistent script")
@@ -92,7 +132,7 @@ echo "[INFO]: No ID here"
 echo "some other output"
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +152,7 @@ echo "another debug line"
 `)
 
 	var progressMsgs []string
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", func(msg string) {
 		progressMsgs = append(progressMsgs, msg)
 	})
@@ -134,7 +174,7 @@ echo "[ID]: first.mp4"
 echo "[ID]: second.mp4"
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +195,7 @@ echo "[ID]: big.mp4"
 `)
 
 	var progressMsgs []string
-	d := New(script)
+	d := New(script, dir)
 	fn, err := d.Download(context.Background(), "https://example.com/video", func(msg string) {
 		progressMsgs = append(progressMsgs, msg)
 	})
@@ -179,7 +219,7 @@ echo "[CODE]: size_limit" >&2
 exit 1
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	_, err := d.Download(context.Background(), "https://example.com/video", nil)
 	if err == nil {
 		t.Fatal("expected error for failing script")
@@ -205,7 +245,7 @@ echo "[MEDIA]: 1|photo"
 echo "[MEDIA]: 2|video"
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	items, err := d.List(context.Background(), "https://www.instagram.com/p/abc/")
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +269,7 @@ echo "[CODE]: media_list_error" >&2
 exit 1
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	_, err := d.List(context.Background(), "https://www.instagram.com/p/abc/")
 	if err == nil {
 		t.Fatal("expected error for failing script")
@@ -252,7 +292,7 @@ echo "[INFO]: Скачиваю фото..."
 echo "[ID]: abc123.jpg"
 `)
 
-	d := New(script)
+	d := New(script, dir)
 	var progressMsgs []string
 	fn, err := d.DownloadItem(context.Background(), "https://www.instagram.com/p/abc/", 2, func(msg string) {
 		progressMsgs = append(progressMsgs, msg)

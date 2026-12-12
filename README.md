@@ -30,10 +30,10 @@ docker run -d \
   -v /var/tmp/yt_dw:/var/tmp/yt_dw \
   -e TELEGRAM_TOKEN="<token>" \
   -e TELEGRAM_ADMIN_IDS="<admin_id_1>,<admin_id_2>" \
-  ghcr.io/drsdgdbye/yt_dw:latest
+  ghcr.io/drsdgdbye/yt_dw:v0.1.0
 ```
 
-Image tags: `latest`, `sha-<commit>`.
+Release images are tagged with the version and the full commit SHA.
 
 ## Dev build
 
@@ -72,7 +72,8 @@ Optional:
 
 ## Storage
 
-Volume `/var/tmp/yt_dw` — downloaded files and `stats.json`.
+Volume `/var/tmp/yt_dw` — persistent files (`stats.json`, `bans.json`,
+`cookies.txt`) and a separate `media/` directory for downloads.
 
 `stats.json` — bot statistics: new chats, processed items (links and carousel
 media), successes/errors (per chat), top domains and domains per user.
@@ -81,4 +82,26 @@ Auto-saved every 30s and on shutdown; used by the `/stats` command and reset by
 
 `bans.json` — persistent lists of blocked user and chat IDs. Blocked updates
 are ignored silently; administrators can manage the lists with the ban
-commands above.
+commands above. In groups, `/banuser@<bot_username>` and the other ban commands
+with a mention are accepted only when addressed to this bot. A failed save
+leaves the previous ban list active.
+
+## Production releases
+
+Pushes to `main` and pull requests run tests. To deploy a release, tag a tested
+commit already on `main` and push the tag:
+
+```bash
+git tag v0.1.0 <commit>
+git push origin v0.1.0
+```
+
+CI runs the tests again, publishes the image, and deploys the exact build by
+its image digest. After the deploy passes, publish GitHub Release notes for the
+tag. Use a new patch version for fixes and a new minor version for features;
+do not move a published tag.
+
+To roll back on the VDS, pull the previous image by its recorded digest (or
+version tag), then recreate `yt_dw` with that image and the same environment,
+cookie mount and data volume as the CI deploy. Keep the current container
+running until the previous image has been pulled.

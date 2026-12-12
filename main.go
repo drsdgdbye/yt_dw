@@ -26,6 +26,7 @@ func main() {
 	const (
 		pollTimeout       = 120 * time.Second
 		httpClientTimeout = 130 * time.Second
+		mediaDir          = "/var/tmp/yt_dw/media/"
 	)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, os.Kill, syscall.SIGTERM)
@@ -34,8 +35,8 @@ func main() {
 	cfg := config.NewConfig("application.yaml")
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 
-	dw := downloader.New("script/yt_dw.sh")
-	fs := filestore.New("/var/tmp/yt_dw/")
+	dw := downloader.New("script/yt_dw.sh", mediaDir)
+	fs := filestore.New(mediaDir)
 	st := stats.New("/var/tmp/yt_dw/stats.json")
 	bl, err := bans.New("/var/tmp/yt_dw/bans.json")
 	if err != nil {
@@ -59,21 +60,6 @@ func main() {
 		bot.WithMessageTextHandler("/resetstats", bot.MatchTypeExact, func(ctx context.Context, b *bot.Bot, update *models.Update) {
 			h.ResetStats(ctx, b, update)
 		}),
-		bot.WithMessageTextHandler("/banuser", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			h.BanUser(ctx, b, update)
-		}),
-		bot.WithMessageTextHandler("/unbanuser", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			h.UnbanUser(ctx, b, update)
-		}),
-		bot.WithMessageTextHandler("/banchat", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			h.BanChat(ctx, b, update)
-		}),
-		bot.WithMessageTextHandler("/unbanchat", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			h.UnbanChat(ctx, b, update)
-		}),
-		bot.WithMessageTextHandler("/banlist", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			h.BanList(ctx, b, update)
-		}),
 		bot.WithMessageTextHandler("https://", bot.MatchTypePrefix, func(ctx context.Context, b *bot.Bot, update *models.Update) {
 			h.Link(ctx, b, update)
 		}),
@@ -83,6 +69,7 @@ func main() {
 		bot.WithHTTPClient(pollTimeout, &http.Client{
 			Timeout: httpClientTimeout,
 		}),
+		bot.WithSkipGetMe(),
 	}
 
 	b, err := bot.New(cfg.Telegram.Token, opts...)
@@ -90,5 +77,12 @@ func main() {
 		panic(err)
 	}
 
+	initCtx, cancelInit := context.WithTimeout(ctx, 10*time.Second)
+	me, err := b.GetMe(initCtx)
+	cancelInit()
+	if err != nil {
+		log.Fatalf("get bot info: %v", err)
+	}
+	h.RegisterBanCommands(b, me.Username)
 	b.Start(ctx)
 }

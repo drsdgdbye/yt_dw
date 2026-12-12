@@ -1,21 +1,15 @@
 package bans
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
-)
-
-var (
-	ErrCreateDir  = errors.New("create bans dir")
-	ErrCreateFile = errors.New("create bans file")
-	ErrEncode     = errors.New("encode bans")
-	ErrClose      = errors.New("close bans file")
-	ErrRename     = errors.New("rename bans file")
 )
 
 type fileData struct {
@@ -49,13 +43,24 @@ func New(savePath string) (*BanList, error) {
 	}
 
 	var stored fileData
-	if err := json.Unmarshal(data, &stored); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&stored); err != nil {
 		return nil, fmt.Errorf("разбор списка блокировок: %w", err)
 	}
+	if decoder.Decode(new(json.RawMessage)) != io.EOF || stored.Users == nil || stored.Chats == nil {
+		return nil, errors.New("ожидается один объект с массивами users и chats")
+	}
 	for _, id := range stored.Users {
+		if id <= 0 {
+			return nil, fmt.Errorf("некорректный ID пользователя: %d", id)
+		}
 		b.users[id] = struct{}{}
 	}
 	for _, id := range stored.Chats {
+		if id == 0 {
+			return nil, errors.New("ID чата не может быть нулём")
+		}
 		b.chats[id] = struct{}{}
 	}
 
@@ -80,34 +85,42 @@ func (b *BanList) IsChatBanned(chatID int64) bool {
 
 // BanUser добавляет пользователя в список блокировок.
 func (b *BanList) BanUser(userID int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.users[userID] = struct{}{}
-	return b.save()
+	return b.change(b.users, userID, true)
 }
 
 // UnbanUser удаляет пользователя из списка блокировок.
 func (b *BanList) UnbanUser(userID int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.users, userID)
-	return b.save()
+	return b.change(b.users, userID, false)
 }
 
 // BanChat добавляет чат в список блокировок.
 func (b *BanList) BanChat(chatID int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.chats[chatID] = struct{}{}
-	return b.save()
+	return b.change(b.chats, chatID, true)
 }
 
 // UnbanChat удаляет чат из списка блокировок.
 func (b *BanList) UnbanChat(chatID int64) error {
+	return b.change(b.chats, chatID, false)
+}
+
+func (b *BanList) change(ids map[int64]struct{}, id int64, blocked bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.chats, chatID)
-	return b.save()
+	_, wasBlocked := ids[id]
+	if blocked {
+		ids[id] = struct{}{}
+	} else {
+		delete(ids, id)
+	}
+	if err := b.save(); err != nil {
+		if wasBlocked {
+			ids[id] = struct{}{}
+		} else {
+			delete(ids, id)
+		}
+		return err
+	}
+	return nil
 }
 
 // Users возвращает отсортированный список заблокированных пользователей.
@@ -129,7 +142,7 @@ func sortedIDs(ids map[int64]struct{}) []int64 {
 	for id := range ids {
 		result = append(result, id)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
+	slices.Sort(result)
 	return result
 }
 
@@ -139,27 +152,27 @@ func (b *BanList) save() error {
 
 	dir := filepath.Dir(b.savePath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("%w: %w", ErrCreateDir, err)
+		return fmt.Errorf("создание каталога блокировок: %w", err)
 	}
 
 	tmpPath := b.savePath + ".tmp"
 	f, err := os.Create(tmpPath)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCreateFile, err)
+		return fmt.Errorf("создание файла блокировок: %w", err)
 	}
 
 	if err := json.NewEncoder(f).Encode(fileData{Users: users, Chats: chats}); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("%w: %w", ErrEncode, err)
+		return fmt.Errorf("запись списка блокировок: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("%w: %w", ErrClose, err)
+		return fmt.Errorf("закрытие файла блокировок: %w", err)
 	}
 	if err := os.Rename(tmpPath, b.savePath); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("%w: %w", ErrRename, err)
+		return fmt.Errorf("замена файла блокировок: %w", err)
 	}
 
 	return nil

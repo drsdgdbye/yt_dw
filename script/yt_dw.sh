@@ -6,6 +6,7 @@ err_code() { echo "[CODE]: $*" >&2; }
 info() { echo "[INFO]: $*"; }
 debug() { echo "[DEBUG]: $*"; }
 die_code() { err "$1"; err_code "$2"; exit "${3:-1}"; }
+valid_id() { [[ "$1" =~ ^[[:alnum:]_-][[:alnum:]_.-]*$ && "$1" != "NA" ]]; }
 
 usage() {
   cat >&2 <<USAGE
@@ -38,7 +39,7 @@ esac
 [[ -z "${URL}" ]] && { usage; exit 1; }
 [[ "${MODE}" != "item" || "${ITEM}" =~ ^[1-9][0-9]*$ ]] || die_code "Некорректный номер элемента: ${ITEM}" "item_not_found"
 
-SAVE_DIR="${SAVE_DIR:-/var/tmp/yt_dw}"
+SAVE_DIR="${SAVE_DIR:-/var/tmp/yt_dw/media}"
 
 # Проверка зависимостей
 command -v yt-dlp >/dev/null 2>&1 || die_code "Отсутствует yt-dlp" "missing_yt_dlp" 4
@@ -137,7 +138,7 @@ if [[ "${MODE}" == "item" ]]; then
 
   ITEM_EXT="" ITEM_ID="" ITEM_THUMB=""
   IFS='|' read -r ITEM_EXT ITEM_ID ITEM_THUMB <<<"${item_info}"
-  if [[ -z "${ITEM_ID}" || "${ITEM_ID}" == "NA" ]]; then
+  if ! valid_id "${ITEM_ID}"; then
     die_code "Элемент ${ITEM} не найден." "item_not_found"
   fi
 
@@ -168,7 +169,7 @@ else
   printf '%s\n' "${sim_out}"
 
   VID_ID="$(printf '%s\n' "${sim_out}" | sed -nE 's/^\[ID\]: (.*)\.[^.]+$/\1/p' | head -n1)"
-  [[ -n "${VID_ID}" ]] || die_code "Не удалось определить ID видео." "video_id_error"
+  valid_id "${VID_ID}" || die_code "Не удалось определить ID видео." "video_id_error"
 fi
 
 # Формат: предпочитаем h264 ≤720p, далее любой ≤720p, затем любой best.

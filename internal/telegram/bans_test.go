@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -71,18 +73,17 @@ func TestBanCommands(t *testing.T) {
 		name string
 		text string
 		user int64
-		call func(*Handler, context.Context, BotClient, *models.Update)
 		want string
 	}{
-		{"deny", "/banuser 10", 11, (*Handler).BanUser, "Access denied."},
-		{"missing user", "/banuser", 42, (*Handler).BanUser, "Формат: /banuser <user_id>."},
-		{"invalid user", "/banuser -1", 42, (*Handler).BanUser, "Укажи числовой user ID."},
-		{"overflow", "/banuser 999999999999999999999", 42, (*Handler).BanUser, "Укажи числовой user ID."},
-		{"protect admin", "/banuser 42", 42, (*Handler).BanUser, "Нельзя заблокировать администратора."},
-		{"mention", "/banuser@yt_bot 10", 42, (*Handler).BanUser, "Пользователь заблокирован: 10."},
-		{"chat", "/banchat -100123", 42, (*Handler).BanChat, "Чат заблокирован: -100123."},
-		{"zero chat", "/banchat 0", 42, (*Handler).BanChat, "Укажи числовой chat ID."},
-		{"empty list", "/banlist", 42, (*Handler).BanList, "Список блокировок пуст."},
+		{"deny", "/banuser 10", 11, "Access denied."},
+		{"missing user", "/banuser", 42, "Формат: /banuser <user_id>."},
+		{"invalid user", "/banuser -1", 42, "Укажи числовой user ID."},
+		{"overflow", "/banuser 999999999999999999999", 42, "Укажи числовой user ID."},
+		{"protect admin", "/banuser 42", 42, "Нельзя заблокировать администратора."},
+		{"mention", "/banuser@yt_bot 10", 42, "Пользователь заблокирован: 10."},
+		{"chat", "/banchat -100123", 42, "Чат заблокирован: -100123."},
+		{"zero chat", "/banchat 0", 42, "Укажи числовой chat ID."},
+		{"empty list", "/banlist", 42, "Список блокировок пуст."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,7 +93,8 @@ func TestBanCommands(t *testing.T) {
 				messages = append(messages, p.Text)
 				return &models.Message{}, nil
 			}}
-			tt.call(h, context.Background(), b, &models.Update{Message: &models.Message{Text: tt.text, From: &models.User{ID: tt.user}, Chat: models.Chat{ID: 42}}})
+			args := strings.Fields(tt.text)
+			h.banCommand(context.Background(), b, &models.Message{From: &models.User{ID: tt.user}, Chat: models.Chat{ID: 42}}, banCommandName(args, "yt_bot"), args[1:])
 			if !reflect.DeepEqual(messages, []string{tt.want}) {
 				t.Errorf("messages = %v, want %q", messages, tt.want)
 			}
@@ -120,17 +122,55 @@ func TestUnbanAndResetIndependence(t *testing.T) {
 	if !bl.IsUserBanned(10) || !bl.IsChatBanned(-100) {
 		t.Fatal("stats reset affected bans")
 	}
-	for _, call := range []struct {
-		text    string
-		handler func(context.Context, BotClient, *models.Update)
-	}{
-		{"/unbanuser 10", h.UnbanUser},
-		{"/unbanchat -100", h.UnbanChat},
-	} {
-		call.handler(context.Background(), &mockBot{}, &models.Update{Message: &models.Message{Text: call.text, From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}}})
+	for _, text := range []string{"/unbanuser 10", "/unbanchat -100"} {
+		args := strings.Fields(text)
+		h.banCommand(context.Background(), &mockBot{}, &models.Message{From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}}, args[0], args[1:])
 	}
 	if bl.IsUserBanned(10) || bl.IsChatBanned(-100) {
 		t.Fatal("unban commands did not remove bans")
+	}
+}
+
+type banTestTransport func(*http.Request) (*http.Response, error)
+
+func (f banTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestBanCommandRouting(t *testing.T) {
+	h, bl, _ := newBanTestHandler(t)
+	if err := bl.BanUser(11); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	client := &http.Client{Transport: banTestTransport(func(req *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(req.URL.Path, "/sendMessage") {
+			t.Fatalf("unexpected API request: %s", req.URL.Path)
+		}
+		sent++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{}}`))}, nil
+	})}
+	b, err := bot.New("42:test", bot.WithSkipGetMe(), bot.WithNotAsyncHandlers(), bot.WithHTTPClient(0, client),
+		bot.WithMiddlewares(h.BanMiddleware), bot.WithDefaultHandler(func(context.Context, *bot.Bot, *models.Update) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.RegisterBanCommands(b, "yt_bot")
+	for _, tt := range []struct {
+		text        string
+		user        int64
+		wantReplies int
+	}{
+		{"/banuser 20", 42, 1}, {"/banuser@YT_BOT 21", 42, 1},
+		{"/banuser@other_bot 22", 42, 0}, {"/banuser_test 22", 42, 0},
+		{"/banuser 22", 11, 0},
+	} {
+		before := sent
+		b.ProcessUpdate(context.Background(), &models.Update{Message: &models.Message{Text: tt.text, From: &models.User{ID: tt.user}, Chat: models.Chat{ID: -100}}})
+		if sent-before != tt.wantReplies {
+			t.Errorf("%q from %d: got %d replies, want %d", tt.text, tt.user, sent-before, tt.wantReplies)
+		}
+	}
+	if !bl.IsUserBanned(20) || !bl.IsUserBanned(21) || bl.IsUserBanned(22) {
+		t.Fatal("dispatcher changed the wrong bans")
 	}
 }
 

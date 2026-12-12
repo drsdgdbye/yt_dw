@@ -943,12 +943,9 @@ func TestHandler_BanUserAndList(t *testing.T) {
 	}}
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, stats.New(filepath.Join(t.TempDir(), "stats.json")), bl, []int64{42})
 
-	h.BanUser(context.Background(), b, &models.Update{Message: &models.Message{
-		From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}, Text: "/banuser 10",
-	}})
-	h.BanList(context.Background(), b, &models.Update{Message: &models.Message{
-		From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}, Text: "/banlist",
-	}})
+	m := &models.Message{From: &models.User{ID: 42}, Chat: models.Chat{ID: 42}}
+	h.banCommand(context.Background(), b, m, "/banuser", []string{"10"})
+	h.banCommand(context.Background(), b, m, "/banlist", nil)
 
 	if !bl.IsUserBanned(10) {
 		t.Fatal("expected user to be banned")

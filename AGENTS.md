@@ -14,7 +14,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 ## Устройство
 
-- `main.go` собирает цепочку: `config` → `logger` → `downloader.New("script/yt_dw.sh")` → `filestore.New("/var/tmp/yt_dw/")` → `stats.New("/var/tmp/yt_dw/stats.json")` → `bans.New("/var/tmp/yt_dw/bans.json")` → `telegram.NewHandler(...)` → long-polling `go-telegram/bot` (`/start`, `/stats`, `/resetstats`, `/banuser`, `/unbanuser`, `/banchat`, `/unbanchat`, `/banlist`, префикс `https://`, callback `ig:`, default).
+- `main.go` связывает downloader, filestore, stats, bans и Telegram. Downloader получает `SAVE_DIR` из Go, filestore открывает файлы в том же `/var/tmp/yt_dw/media/`; `stats.json`, `bans.json` и cookies остаются в родительском каталоге.
 - Пакеты по домену: `internal/bans` (постоянные списки заблокированных пользователей/чатов), `internal/downloader` (запуск скрипта), `internal/filestore`, `internal/stats` (JSON, автосейв раз в 30 с и по ctx; username и домены по юзерам для `/stats`; «Обработано» = успешно + неуспешно, каждый элемент карусели — отдельная обработка), `internal/telegram` (handler/client/messages), `internal/validator`, `internal/logger`.
 - `telegram.BotClient` — интерфейс для ручных моков (`mock_test.go`); `downloader.Downloader` и `filestore.FileStore` — интерфейсы, которые потребляет `telegram`.
 
@@ -24,20 +24,20 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 - Режимы скрипта: без флагов — видео; `--list <url>` — элементы поста; `--item N <url>` — конкретный элемент. Для `instagram.com/.../p|tv/<shortcode>/` Handler зовёт `List`: один элемент — сразу, несколько — инлайн-кнопки `1…N` и последняя `All` (callback data `ig:<shortcode>:<N>` и `ig:<shortcode>:all`), выбор обрабатывает `Handler.PickMedia`, `All` — `Handler.sendAllItems`. Тип медиа в кнопках не показывается. Reels и остальные ссылки идут обычным путём.
 - `Handler.sendMedia` по расширению выбирает транспорт: `.jpg/.jpeg/.png/.webp` → `SendPhoto` (имя как есть), иначе принудительно `.mp4` + `SendVideo`. `sendVideo` больше нет.
 - Скрипту нужен `bash`; `ffmpeg` опционален (fallback на готовый поток), `curl` обязателен для скачивания фото (`--item` по картинке), deno ищется в `$HOME/.deno/bin/deno`, cookies — жёстко `/app/script/cookies.txt`.
-- Env скрипта: `SAVE_DIR` (по умолчанию `/var/tmp/yt_dw`), `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`. `MAX_SIZE_MB` env не читает: в скрипте жёстко `50`, вопреки README.
+- Env скрипта: `SAVE_DIR` (по умолчанию `/var/tmp/yt_dw/media`), `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`. `MAX_SIZE_MB` env не читает: в скрипте жёстко `50`.
 - До загрузки скрипт оценивает размер выбранного формата (`filesize` → `filesize_approx` → `tbr × duration`) и падает с `[CODE]: size_limit`, не качая файл. Для direct-форматов yt-dlp сам отсекает по `Content-Length`, для HLS оценка по `tbr` — единственная защита, `--max-filesize` на HLS не работает.
 
 ## Конфигурация
 
 - `application.yaml`: `telegram.token`, `telegram.admin_ids`, `log.level`, `log.format`. Env `TELEGRAM_TOKEN` и `TELEGRAM_ADMIN_IDS` (через запятую) переопределяют YAML.
 - `application.dev.yaml` и `script/cookies.txt` в gitignore — секреты не коммитить.
-- `bans.json` хранится в `/var/tmp/yt_dw` и управляется только администраторами. Администраторы проходят ban middleware, чтобы снять блокировку из заблокированного чата.
+- `bans.json` должен содержать массивы `users` и `chats`. Ошибка записи откатывает изменение в памяти. Администраторы проходят ban middleware; бан-команды с `@username` выполняются только для имени этого бота.
 
 ## Docker и CI
 
 - `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml` и cookies; prod (по умолчанию) берёт секреты из env, cookies монтируются в `/app/script/cookies.txt`. Контейнер работает от root, поэтому yt-dlp делает host-файл cookies root-owned.
 - Образ каждый раз качает `latest` yt-dlp/deno/ffmpeg при сборке — воспроизводимости нет.
-- `.github/workflows/ci-cd.yaml`: push/PR в `main` (изменения только `*.md`/`docs/**` игнорируются) → `go test ./...` → push в ghcr `latest` и `sha-<sha>` → SSH-деплой (stop/rm/run). Линтера, vet и `-race` в CI нет — гонять локально.
+- `.github/workflows/ci-cd.yaml`: push/PR в `main` запускает тесты; только тег `vX.Y.Z` на коммите из `main` запускает сборку образа и SSH-деплой по digest. Линтера, vet и `-race` в CI нет — гонять локально.
 
 ## Соглашения
 

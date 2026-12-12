@@ -50,11 +50,12 @@ func (e *ScriptError) Unwrap() error {
 // BashDownloader реализует Downloader через bash-скрипт с yt-dlp.
 type BashDownloader struct {
 	scriptPath string
+	saveDir    string
 }
 
-// New создаёт BashDownloader с путём к скрипту.
-func New(scriptPath string) *BashDownloader {
-	return &BashDownloader{scriptPath: scriptPath}
+// New создаёт BashDownloader с путём к скрипту и каталогом медиа.
+func New(scriptPath, saveDir string) *BashDownloader {
+	return &BashDownloader{scriptPath: scriptPath, saveDir: saveDir}
 }
 
 // Download запускает bash-скрипт, парсит stdout на [INFO] и [ID].
@@ -96,6 +97,7 @@ type result struct {
 // run запускает bash-скрипт с аргументами, парсит [INFO], [ID], [MEDIA], [ERROR] и [CODE].
 func (d *BashDownloader) run(ctx context.Context, args []string, progress func(string)) (result, error) {
 	cmd := exec.CommandContext(ctx, "bash", append([]string{d.scriptPath}, args...)...)
+	cmd.Env = append(cmd.Environ(), "SAVE_DIR="+d.saveDir)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
