@@ -58,7 +58,7 @@ RUN curl -L \
     tar -xJf /tmp/ffmpeg.tar.xz \
         -C /dl \
         --strip-components=1 \
-        --wildcards '*/ffmpeg'
+        --wildcards '*/ffmpeg' '*/ffprobe'
 
 # ============================================================
 # Stage 3: Runtime
@@ -89,6 +89,8 @@ WORKDIR /app
 COPY --from=downloads /dl/yt-dlp /usr/local/bin/yt-dlp
 COPY --from=downloads /dl/.deno/bin/deno /root/.deno/bin/deno
 COPY --from=downloads /dl/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=downloads /dl/ffprobe /usr/local/bin/ffprobe
+RUN ffmpeg -hide_banner -encoders | grep -qw libx264 && ffmpeg -hide_banner -encoders | grep -qw aac && ffprobe -version
 
 COPY --from=builder /out/app ./app
 COPY --from=builder /out/rt/application.yaml ./application.yaml

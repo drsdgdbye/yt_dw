@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"yt_dw/internal/bans"
 	"yt_dw/internal/downloader"
@@ -40,7 +43,7 @@ func (h *Handler) Start(ctx context.Context, b BotClient, update *models.Update)
 		return
 	}
 
-	h.stats.IncrementNewChats()
+	h.stats.Start()
 	SendMessage(ctx, b, update.Message.Chat.ID, "Стартуем 🚀")
 }
 
@@ -52,7 +55,8 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 
 	chatID := update.Message.Chat.ID
 
-	h.stats.TrackChat(chatID, senderUsername(update))
+	link := strings.TrimSpace(update.Message.Text)
+	e := newEvent(update.Message.Chat, update.Message.From, link)
 
 	m, sendErr := SendMessageWith(ctx, b, chatID, "Проверяю ссылку...")
 
@@ -63,54 +67,41 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 		return
 	}
 
-	link := update.Message.Text
 	msgID := m.ID
-
-	domain := extractDomain(link)
 
 	if !validator.IsValidURL(link) {
 		EditMessage(ctx, b, chatID, msgID, "Ссылка не валидна 😔")
-		slog.ErrorContext(ctx, "link validation failed", "link", link, "chatID", chatID)
-		h.stats.IncrementFailed(chatID, "invalid_url")
+		e.Domain = ""
+		h.failed(e, "validation", "invalid_url")
 		return
 	}
 
 	if code, ok := instagramPostCode(link); ok {
-		h.handlePost(ctx, b, chatID, msgID, link, code, domain)
+		h.handlePost(ctx, b, chatID, msgID, link, code, e)
 		return
 	}
 
-	fileName, dlErr := h.downloadByLink(ctx, b, chatID, msgID, link, 0)
-	if dlErr != nil {
-		h.stats.IncrementFailed(chatID, downloadErrorCode(dlErr))
-		return
-	}
-	if fileName == "" {
-		h.stats.IncrementFailed(chatID, "download_error")
-		return
-	}
-
-	h.sendMedia(ctx, b, chatID, msgID, fileName, domain)
+	h.sendItem(ctx, b, chatID, msgID, link, 0, e)
 }
 
 // handlePost обрабатывает пост Instagram: один элемент отправляет сразу, из нескольких предлагает выбрать.
-func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msgID int, link, code, domain string) {
+func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msgID int, link, code string, e stats.Event) {
 	items, err := h.downloader.List(ctx, link)
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
 		slog.ErrorContext(ctx, "listing media", "error", err, "chatID", chatID)
-		h.stats.IncrementFailed(chatID, downloadErrorCode(err))
+		h.failed(e, "listing", downloadErrorCode(err))
 		return
 	}
 
 	if len(items) == 0 {
 		EditMessage(ctx, b, chatID, msgID, "В посте нет медиа 😔")
-		h.stats.IncrementFailed(chatID, "media_list_error")
+		h.failed(e, "listing", "media_list_error")
 		return
 	}
 
 	if len(items) == 1 {
-		h.sendItem(ctx, b, chatID, msgID, link, 1, domain)
+		h.sendItem(ctx, b, chatID, msgID, link, 1, e)
 		return
 	}
 
@@ -118,34 +109,49 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 }
 
 // sendItem скачивает элемент поста и отправляет его.
-func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID int, link string, index int, domain string) bool {
-	fileName, err := h.downloadByLink(ctx, b, chatID, msgID, link, index)
+func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID int, link string, index int, e stats.Event) bool {
+	res, err := h.downloadByLink(ctx, b, chatID, msgID, link, index)
 	if err != nil {
-		h.stats.IncrementFailed(chatID, downloadErrorCode(err))
+		stage := "download"
+		var se *downloader.ScriptError
+		if errors.As(err, &se) && se.Stage != "" {
+			stage = se.Stage
+		}
+		h.failed(e, stage, downloadErrorCode(err))
 		return false
 	}
-	if fileName == "" {
-		h.stats.IncrementFailed(chatID, "download_error")
-		return false
+	if res.Cleanup != nil {
+		defer res.Cleanup()
 	}
-
-	return h.sendMedia(ctx, b, chatID, msgID, fileName, domain)
+	e.Processing = res.Processing
+	return h.sendMedia(ctx, b, chatID, msgID, res.Name, e)
 }
 
 // sendAllItems скачивает и отправляет все элементы поста по порядку.
-func (h *Handler) sendAllItems(ctx context.Context, b BotClient, chatID int64, msgID int, link, domain string) {
-	items, err := h.downloader.List(ctx, link)
+func (h *Handler) sendAllItems(ctx context.Context, b BotClient, chatID int64, msgID int, link string, e stats.Event, count int) {
+	var items []downloader.Media
+	var err error
+	if count == 0 {
+		items, err = h.downloader.List(ctx, link)
+	} else {
+		for i := range count {
+			items = append(items, downloader.Media{Index: i + 1})
+		}
+	}
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
 		slog.ErrorContext(ctx, "listing media", "error", err, "chatID", chatID)
-		h.stats.IncrementFailed(chatID, downloadErrorCode(err))
+		h.failed(e, "listing", downloadErrorCode(err))
 		return
 	}
 
 	sent := 0
 	for _, item := range items {
 		EditMessage(ctx, b, chatID, msgID, fmt.Sprintf("Скачиваю %d из %d...", item.Index, len(items)))
-		if h.sendItem(ctx, b, chatID, msgID, link, item.Index, domain) {
+		if ctx.Err() != nil {
+			return
+		}
+		if h.sendItem(ctx, b, chatID, msgID, link, item.Index, e) {
 			sent++
 		}
 	}
@@ -166,18 +172,13 @@ func (h *Handler) sendPicker(ctx context.Context, b BotClient, chatID int64, msg
 	}
 
 	rows := make([][]models.InlineKeyboardButton, 0, (len(buttons)+perRow-1)/perRow+1)
-	for len(buttons) > 0 {
-		n := perRow
-		if len(buttons) < n {
-			n = len(buttons)
-		}
-		rows = append(rows, buttons[:n])
-		buttons = buttons[n:]
+	for row := range slices.Chunk(buttons, perRow) {
+		rows = append(rows, row)
 	}
 
 	rows = append(rows, []models.InlineKeyboardButton{{
 		Text:         "All",
-		CallbackData: fmt.Sprintf("ig:%s:all", code),
+		CallbackData: fmt.Sprintf("ig:%s:all:%d", code, len(items)),
 	}})
 
 	EditMessageWithKeyboard(ctx, b, chatID, msgID,
@@ -196,11 +197,14 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 
 	var chatID int64
 	var msgID int
+	var chat models.Chat
 	switch {
 	case cq.Message.Message != nil:
+		chat = cq.Message.Message.Chat
 		chatID = cq.Message.Message.Chat.ID
 		msgID = cq.Message.Message.ID
 	case cq.Message.InaccessibleMessage != nil:
+		chat = cq.Message.InaccessibleMessage.Chat
 		chatID = cq.Message.InaccessibleMessage.Chat.ID
 		msgID = cq.Message.InaccessibleMessage.MessageID
 	default:
@@ -214,15 +218,15 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 
 	link := "https://www.instagram.com/p/" + code + "/"
 
-	h.stats.TrackChat(chatID, cq.From.Username)
+	e := newEvent(chat, &cq.From, link)
 	ClearKeyboard(ctx, b, chatID, msgID, "Скачиваю...")
 
 	if all {
-		h.sendAllItems(ctx, b, chatID, msgID, link, extractDomain(link))
+		h.sendAllItems(ctx, b, chatID, msgID, link, e, index)
 		return
 	}
 
-	h.sendItem(ctx, b, chatID, msgID, link, index, extractDomain(link))
+	h.sendItem(ctx, b, chatID, msgID, link, index, e)
 }
 
 // Stats — обработчик /stats. Выдаёт отчёт статистики только администраторам.
@@ -236,8 +240,20 @@ func (h *Handler) Stats(ctx context.Context, b BotClient, update *models.Update)
 		return
 	}
 
-	report := h.stats.Report()
-	SendMessage(ctx, b, update.Message.Chat.ID, report)
+	if update.Message.Chat.Type != models.ChatTypePrivate {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Запроси отчёт в личном чате с ботом.")
+		return
+	}
+	caption, report := h.stats.Report()
+	if report.Len() > 50<<20 {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Отчёт превышает лимит Telegram.")
+		return
+	}
+	_, err := b.SendDocument(ctx, &bot.SendDocumentParams{ChatID: update.Message.Chat.ID, Caption: caption, Document: &models.InputFileUpload{Filename: time.Now().UTC().Format("stats_2006-01-02_15-04-05.md"), Data: report}})
+	if err != nil {
+		slog.ErrorContext(ctx, "Отправка отчёта", "error", err)
+		SendMessage(ctx, b, update.Message.Chat.ID, "Не удалось отправить отчёт.")
+	}
 }
 
 // ResetStats — обработчик /resetstats. Обнуляет статистику (только админы).
@@ -253,7 +269,7 @@ func (h *Handler) ResetStats(ctx context.Context, b BotClient, update *models.Up
 
 	if err := h.stats.Reset(); err != nil {
 		slog.ErrorContext(ctx, "resetting stats", "error", err)
-		SendMessage(ctx, b, update.Message.Chat.ID, "Статистика обнулена, но сохранить не удалось.")
+		SendMessage(ctx, b, update.Message.Chat.ID, "Не удалось обнулить статистику.")
 		return
 	}
 
@@ -262,12 +278,7 @@ func (h *Handler) ResetStats(ctx context.Context, b BotClient, update *models.Up
 
 // isAdmin проверяет, есть ли userID в списке администраторов.
 func (h *Handler) isAdmin(userID int64) bool {
-	for _, id := range h.adminIDs {
-		if id == userID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(h.adminIDs, userID)
 }
 
 // extractDomain извлекает домен из URL.
@@ -276,15 +287,21 @@ func extractDomain(rawURL string) string {
 	if err != nil {
 		return ""
 	}
-	return parsed.Hostname()
+	return strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
 }
 
-// senderUsername возвращает username отправителя или пустую строку.
-func senderUsername(update *models.Update) string {
-	if update.Message == nil || update.Message.From == nil {
-		return ""
+func newEvent(chat models.Chat, user *models.User, link string) stats.Event {
+	e := stats.Event{Incident: stats.Incident{ChatID: chat.ID, Domain: extractDomain(link), URL: link}, Title: chat.Title, ChatType: string(chat.Type)}
+	if user != nil {
+		e.Username = user.Username
+		e.UserID = user.ID
 	}
-	return update.Message.From.Username
+	return e
+}
+func (h *Handler) failed(e stats.Event, stage, code string) {
+	e.Stage = stage
+	e.Code = code
+	h.stats.Record(e)
 }
 
 // Default — обработчик для обновлений, не подходящих под другие хендлеры.
@@ -297,28 +314,18 @@ func (h *Handler) Default(ctx context.Context, b BotClient, update *models.Updat
 }
 
 // downloadByLink запускает скачивание видео (item == 0) или элемента поста.
-func (h *Handler) downloadByLink(ctx context.Context, b BotClient, chatID int64, msgID int, link string, item int) (string, error) {
+func (h *Handler) downloadByLink(ctx context.Context, b BotClient, chatID int64, msgID int, link string, item int) (downloader.Result, error) {
 	progress := func(info string) {
 		EditMessage(ctx, b, chatID, msgID, info)
 	}
 
-	var (
-		fileName string
-		err      error
-	)
-	if item > 0 {
-		fileName, err = h.downloader.DownloadItem(ctx, link, item, progress)
-	} else {
-		fileName, err = h.downloader.Download(ctx, link, progress)
-	}
+	res, err := h.downloader.Download(ctx, link, item, progress)
 
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
 		slog.ErrorContext(ctx, "starting script", "error", err, "chatID", chatID)
-		return "", err
 	}
-
-	return fileName, nil
+	return res, err
 }
 
 // downloadErrorMessage возвращает текст ошибки для чата.
@@ -340,27 +347,26 @@ func downloadErrorCode(err error) string {
 }
 
 // sendMedia открывает файл, отправляет фото или видео и обновляет статистику.
-func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgID int, fileName, domain string) bool {
-	if fileName == "" || strings.HasSuffix(fileName, ".part") {
+func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgID int, fileName string, e stats.Event) bool {
+	if !filepath.IsLocal(fileName) || (!isImageFile(fileName) && filepath.Ext(fileName) != ".mp4") {
 		EditMessage(ctx, b, chatID, msgID, "Не удалось скачать медиа 😢")
 		slog.ErrorContext(ctx, "failing download media", "fileName", fileName)
-		h.stats.IncrementFailed(chatID, "download_error")
+		h.failed(e, "download", "download_error")
 		return false
 	}
 
 	photo := isImageFile(fileName)
-	fn := fileName
+	fn := filepath.Base(fileName)
 	kind := "фото"
 	if !photo {
-		fn = strings.Split(fileName, ".")[0] + ".mp4"
 		kind = "видео"
 	}
 
-	file, err := h.store.Open(fn)
+	file, err := h.store.Open(fileName)
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, "Не удалось открыть "+kind+" 😢")
 		slog.ErrorContext(ctx, "opening file", "error", err, "fileName", fileName)
-		h.stats.IncrementFailed(chatID, "open_error")
+		h.failed(e, "storage", "open_error")
 		return false
 	}
 	defer file.Close()
@@ -383,17 +389,22 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 	if svErr != nil {
 		EditMessage(ctx, b, chatID, msgID, "Не удалось отправить "+kind+" 😢")
 		slog.ErrorContext(ctx, "sending media", "error", svErr, "chatID", chatID)
-		h.stats.IncrementFailed(chatID, "send_error")
+		code := "send_error"
+		switch {
+		case bot.IsTooManyRequestsError(svErr):
+			code = "telegram_rate_limit"
+		case errors.Is(svErr, context.DeadlineExceeded):
+			code = "telegram_timeout"
+		case errors.Is(svErr, bot.ErrorForbidden):
+			code = "telegram_forbidden"
+		}
+		h.failed(e, "upload", code)
 		return false
 	}
 
 	EditMessage(ctx, b, chatID, msgID, "🎉")
 
-	h.stats.IncrementSuccess(chatID, domain)
-
-	if err := h.store.Remove(fn); err != nil {
-		slog.ErrorContext(ctx, "removing file", "error", err, "fileName", fn)
-	}
+	h.stats.Record(e)
 
 	return true
 }
@@ -413,7 +424,7 @@ func instagramPostCode(rawURL string) (string, bool) {
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	for i := 0; i+1 < len(parts); i++ {
 		if parts[i] == "p" || parts[i] == "tv" {
-			return parts[i+1], true
+			return parts[i+1], validCode.MatchString(parts[i+1])
 		}
 	}
 
@@ -421,9 +432,17 @@ func instagramPostCode(rawURL string) (string, bool) {
 }
 
 // parsePickData разбирает callback data вида "ig:<shortcode>:<номер>|all".
+var validCode = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,50}$`)
+
 func parsePickData(data string) (string, int, bool, bool) {
 	parts := strings.Split(data, ":")
-	if len(parts) != 3 || parts[0] != "ig" {
+	if len(parts) == 4 && parts[0] == "ig" && parts[2] == "all" && validCode.MatchString(parts[1]) {
+		n, err := strconv.Atoi(parts[3])
+		if err == nil && n > 1 && n <= 20 {
+			return parts[1], n, true, true
+		}
+	}
+	if len(parts) != 3 || parts[0] != "ig" || !validCode.MatchString(parts[1]) {
 		return "", 0, false, false
 	}
 
@@ -432,7 +451,7 @@ func parsePickData(data string) (string, int, bool, bool) {
 	}
 
 	index, err := strconv.Atoi(parts[2])
-	if err != nil || index < 1 {
+	if err != nil || index < 1 || index > 20 {
 		return "", 0, false, false
 	}
 

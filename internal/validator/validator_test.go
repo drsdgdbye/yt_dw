@@ -4,14 +4,15 @@ import "testing"
 
 func TestIsValidURL(t *testing.T) {
 	tests := []struct {
-		name  string
+		name   string
 		rawURL string
-		want  bool
+		want   bool
 	}{
 		{"valid youtube", "https://youtube.com/watch?v=abc123", true},
 		{"valid subdomain", "https://sub.domain.com", true},
-		{"valid ipv4", "https://127.0.0.1", true},
-		{"valid localhost", "https://localhost", true},
+		{"loopback", "https://127.0.0.1", false},
+		{"localhost", "https://localhost", false},
+		{"private", "https://10.2.3.4", false},
 		{"valid with query", "https://example.com/path?q=1#frag", true},
 		{"valid trailing slash", "https://example.com/", true},
 		{"invalid http scheme", "http://youtube.com/watch?v=abc123", false},
@@ -22,7 +23,7 @@ func TestIsValidURL(t *testing.T) {
 		{"no dot in host", "https://myserver", false},
 		{"no dot no scheme", "myserver", false},
 		{"relative path", "/path/to/video", false},
-		{"ipv6", "https://[::1]", true},
+		{"ipv6", "https://[::1]", false},
 		{"russian domain", "https://домен.рф", true},
 		{"with auth", "https://user:pass@example.com", false},
 	}

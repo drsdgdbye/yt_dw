@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"yt_dw/internal/bans"
 	"yt_dw/internal/downloader"
@@ -18,30 +16,6 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 )
-
-type mockFileInfo struct {
-	name    string
-	size    int64
-	mode    os.FileMode
-	modTime time.Time
-	isDir   bool
-}
-
-func (m *mockFileInfo) Name() string       { return m.name }
-func (m *mockFileInfo) Size() int64        { return m.size }
-func (m *mockFileInfo) Mode() os.FileMode  { return m.mode }
-func (m *mockFileInfo) ModTime() time.Time { return m.modTime }
-func (m *mockFileInfo) IsDir() bool        { return m.isDir }
-func (m *mockFileInfo) Sys() interface{}   { return nil }
-
-type statReadCloser struct {
-	io.ReadCloser
-	size int64
-}
-
-func (s *statReadCloser) Stat() (os.FileInfo, error) {
-	return &mockFileInfo{size: s.size}, nil
-}
 
 func newTestHandler(t *testing.T, d downloader.Downloader, s filestore.FileStore) *Handler {
 	t.Helper()
@@ -245,7 +219,7 @@ func TestHandler_sendMedia_EmptyFileName(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, &mockFileStore{})
-	h.sendMedia(context.Background(), b, 100, 1, "", "")
+	h.sendMedia(context.Background(), b, 100, 1, "", stats.Event{})
 }
 
 func TestHandler_sendMedia_PartFile(t *testing.T) {
@@ -258,7 +232,7 @@ func TestHandler_sendMedia_PartFile(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, &mockFileStore{})
-	h.sendMedia(context.Background(), b, 100, 1, "video.part", "")
+	h.sendMedia(context.Background(), b, 100, 1, "video.part", stats.Event{})
 }
 
 func TestHandler_sendMedia_FileNotFound(t *testing.T) {
@@ -276,7 +250,7 @@ func TestHandler_sendMedia_FileNotFound(t *testing.T) {
 		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", stats.Event{})
 }
 
 func TestHandler_sendMedia_SendFails(t *testing.T) {
@@ -295,7 +269,7 @@ func TestHandler_sendMedia_SendFails(t *testing.T) {
 	}
 	fs := &mockFileStore{}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", stats.Event{})
 
 	if len(edits) < 2 || edits[len(edits)-1] != "Не удалось отправить видео 😢" {
 		t.Errorf("expected error edit, got %v", edits)
@@ -304,7 +278,6 @@ func TestHandler_sendMedia_SendFails(t *testing.T) {
 
 func TestHandler_sendMedia_Success(t *testing.T) {
 	var edits []string
-	var removed bool
 	b := &mockBot{
 		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
 			edits = append(edits, params.Text)
@@ -321,44 +294,23 @@ func TestHandler_sendMedia_Success(t *testing.T) {
 			}
 			return io.NopCloser(strings.NewReader("data")), nil
 		},
-		removeFn: func(name string) error {
-			removed = true
-			if name != "video.mp4" {
-				t.Errorf("got name %q for remove", name)
-			}
-			return nil
-		},
 	}
 	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
+	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", stats.Event{})
 
 	if len(edits) < 2 || edits[len(edits)-1] != "🎉" {
 		t.Errorf("expected 🎉 as last edit, got %v", edits)
 	}
-	if !removed {
-		t.Error("expected file to be removed")
-	}
 }
 
-func TestHandler_sendMedia_RemoveError(t *testing.T) {
-	b := &mockBot{
-		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
-			return &models.Message{}, nil
-		},
-		sendVideoFn: func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error) {
-			return &models.Message{}, nil
-		},
+func TestHandler_UploadFailureCleanup(t *testing.T) {
+	cleaned := false
+	h := newTestHandler(t, &mockDownloader{cleanup: func() { cleaned = true }}, &mockFileStore{})
+	b := &mockBot{sendVideoFn: func(context.Context, *bot.SendVideoParams) (*models.Message, error) { return nil, bot.ErrorForbidden }}
+	h.Link(t.Context(), b, &models.Update{Message: &models.Message{Text: "https://youtube.com/watch?v=test"}})
+	if !cleaned || h.stats.ErrorStats["telegram_forbidden"] != 1 {
+		t.Fatal("нет очистки или ошибки отправки")
 	}
-	fs := &mockFileStore{
-		openFn: func(name string) (io.ReadCloser, error) {
-			return io.NopCloser(strings.NewReader("data")), nil
-		},
-		removeFn: func(name string) error {
-			return errors.New("remove error")
-		},
-	}
-	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
 }
 
 func TestHandler_downloadByLink_Success(t *testing.T) {
@@ -373,8 +325,8 @@ func TestHandler_downloadByLink_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if fn != "result.mp4" {
-		t.Errorf("got %q, want %q", fn, "result.mp4")
+	if fn.Name != "result.mp4" {
+		t.Errorf("got %q, want %q", fn.Name, "result.mp4")
 	}
 }
 
@@ -396,8 +348,8 @@ func TestHandler_downloadByLink_Error(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if fn != "" {
-		t.Errorf("got %q, want empty", fn)
+	if fn.Name != "" {
+		t.Errorf("got %q, want empty", fn.Name)
 	}
 	if errorEdit != "Что-то пошло не так" {
 		t.Errorf("got edit %q", errorEdit)
@@ -461,18 +413,18 @@ func TestHandler_Stats_Success(t *testing.T) {
 	h.Stats(context.Background(), b, &models.Update{
 		Message: &models.Message{
 			From: &models.User{ID: 42},
-			Chat: models.Chat{ID: 1},
+			Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
 		},
 	})
-	if !strings.Contains(sentText, "Статистика бота") {
+	if b.document == nil || !strings.Contains(b.document.Caption, "Статистика бота") || !strings.HasSuffix(b.document.Document.(*models.InputFileUpload).Filename, ".md") {
 		t.Errorf("expected report, got %q", sentText)
 	}
 }
 
 func TestExtractDomain_Valid(t *testing.T) {
 	got := extractDomain("https://www.youtube.com/watch?v=test")
-	if got != "www.youtube.com" {
-		t.Errorf("got %q, want %q", got, "www.youtube.com")
+	if got != "youtube.com" {
+		t.Errorf("got %q, want %q", got, "youtube.com")
 	}
 }
 
@@ -480,34 +432,6 @@ func TestExtractDomain_Invalid(t *testing.T) {
 	got := extractDomain("://invalid")
 	if got != "" {
 		t.Errorf("expected empty, got %q", got)
-	}
-}
-
-func TestHandler_sendMedia_Success_WithFileSize(t *testing.T) {
-	var edits []string
-	b := &mockBot{
-		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
-			edits = append(edits, params.Text)
-			return &models.Message{}, nil
-		},
-		sendVideoFn: func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error) {
-			return &models.Message{}, nil
-		},
-	}
-	fs := &mockFileStore{
-		openFn: func(name string) (io.ReadCloser, error) {
-			if name != "video.mp4" {
-				t.Errorf("got name %q, want %q", name, "video.mp4")
-			}
-			return &statReadCloser{ReadCloser: io.NopCloser(strings.NewReader("data")), size: 42}, nil
-		},
-		removeFn: func(name string) error { return nil },
-	}
-	h := newTestHandler(t, &mockDownloader{}, fs)
-	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", "")
-
-	if len(edits) < 2 || edits[len(edits)-1] != "🎉" {
-		t.Errorf("expected 🎉 as last edit, got %v", edits)
 	}
 }
 
@@ -531,8 +455,8 @@ func TestHandler_downloadByLink_Progress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if fn != "done.mp4" {
-		t.Errorf("got %q, want %q", fn, "done.mp4")
+	if fn.Name != "done.mp4" {
+		t.Errorf("got %q, want %q", fn.Name, "done.mp4")
 	}
 	if len(progressEdits) != 2 || progressEdits[0] != "Загружаю..." || progressEdits[1] != "Конвертирую..." {
 		t.Errorf("got progress edits %v", progressEdits)
@@ -592,11 +516,11 @@ func TestHandler_Link_TracksUsername(t *testing.T) {
 		},
 	})
 
-	cs := st.PerChat[100]
-	if cs == nil || cs.Username != "vasya" {
+	cs := st.Users[42]
+	if cs.Username != "vasya" {
 		t.Fatalf("expected username tracked, got %v", cs)
 	}
-	if got := st.UserDomains["@vasya"]; len(got) != 1 || got[0] != "youtube.com" {
+	if got := cs.Domains; len(got) != 1 || got["youtube.com"].Success != 1 {
 		t.Errorf("expected [youtube.com] for @vasya, got %v", got)
 	}
 }
@@ -646,7 +570,7 @@ func TestHandler_Link_InstagramPicker(t *testing.T) {
 		}
 	}
 	all := markup.InlineKeyboard[1]
-	if len(all) != 1 || all[0].Text != "All" || all[0].CallbackData != "ig:DdJM-xIE2Lx:all" {
+	if len(all) != 1 || all[0].Text != "All" || all[0].CallbackData != "ig:DdJM-xIE2Lx:all:3" {
 		t.Errorf("expected All button, got %v", all)
 	}
 }
@@ -852,7 +776,7 @@ func TestHandler_ResetStats_AccessDenied(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementSuccess(1, "youtube.com")
+	st.Record(stats.Event{Processing: "original"})
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
@@ -864,8 +788,8 @@ func TestHandler_ResetStats_AccessDenied(t *testing.T) {
 	if sentText != "Access denied." {
 		t.Errorf("got %q, want 'Access denied.'", sentText)
 	}
-	if st.TotalProcessed != 1 {
-		t.Errorf("stats should not be reset, got %d", st.TotalProcessed)
+	if st.Success != 1 {
+		t.Errorf("stats should not be reset, got %d", st.Success)
 	}
 }
 
@@ -878,7 +802,7 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 		},
 	}
 	st := stats.New(filepath.Join(t.TempDir(), "stats.json"))
-	st.IncrementSuccess(1, "youtube.com")
+	st.Record(stats.Event{Processing: "original"})
 	h := NewHandler(&mockDownloader{}, &mockFileStore{}, st, nil, []int64{42})
 	h.ResetStats(context.Background(), b, &models.Update{
 		Message: &models.Message{
@@ -890,8 +814,8 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 	if sentText != "Статистика обнулена." {
 		t.Errorf("got %q, want %q", sentText, "Статистика обнулена.")
 	}
-	if st.TotalProcessed != 0 {
-		t.Errorf("stats not reset, got %d", st.TotalProcessed)
+	if st.Success != 0 {
+		t.Errorf("stats not reset, got %d", st.Success)
 	}
 }
 

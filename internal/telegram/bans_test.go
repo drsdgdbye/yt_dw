@@ -63,7 +63,7 @@ func TestBanMiddlewareUpdateTypes(t *testing.T) {
 			}
 		})
 	}
-	if st.TotalProcessed != 0 || st.NewChats != 0 {
+	if st.Success+st.Failed != 0 || st.Starts != 0 {
 		t.Fatal("middleware must not update statistics")
 	}
 }
@@ -101,7 +101,7 @@ func TestBanCommands(t *testing.T) {
 			if bl.IsUserBanned(42) {
 				t.Error("administrator was banned")
 			}
-			if st.TotalProcessed != 0 {
+			if st.Success+st.Failed != 0 {
 				t.Error("admin commands must not update download stats")
 			}
 		})

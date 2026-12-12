@@ -8,7 +8,7 @@
 ```
 
 A Telegram bot that downloads videos by link and sends them straight to the chat.
-Limits: ≤720p, ≤50MB, mp4 without re-encoding; powered by yt-dlp
+v1.1.0: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
 (YouTube and hundreds of other sites).
 
 ## Commands
@@ -62,23 +62,30 @@ Required (one of two):
 Optional:
 
 - `script/cookies.txt` — 18+ / authenticated content (permissions 600).
-  In the container it is mounted from the server (read-write, yt-dlp updates it):
+  In the container it is mounted from the server and copied per job:
   place the file on the VDS at `/var/tmp/yt_dw/cookies.txt`
   (e.g. `scp script/cookies.txt user@host:/var/tmp/yt_dw/cookies.txt`).
-  Note: the container runs as root, so after the first write the file on the
-  host becomes root-owned — update it via `sudo`.
-- script env vars: `SAVE_DIR`, `RETRIES`, `FRAG_RETRIES`, `MAX_SIZE_MB`, etc.
+- script env vars: `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`.
 - `log.level` / `log.format` in `application.yaml`
 
 ## Storage
 
-Volume `/var/tmp/yt_dw` — persistent files (`stats.json`, `bans.json`,
+Volume `/var/tmp/yt_dw` — persistent files (`statistics.json`, `bans.json`,
 `cookies.txt`) and a separate `media/` directory for downloads.
 
-`stats.json` — bot statistics: new chats, processed items (links and carousel
-media), successes/errors (per chat), top domains and domains per user.
-Auto-saved every 30s and on shutdown; used by the `/stats` command and reset by
-`/resetstats`.
+`statistics.json` starts fresh in v1.1.0. Legacy `stats.json` is ignored.
+Auto-saved every 30s and on shutdown; `/resetstats` resets all counters.
+Admins can request `/stats` privately for a Markdown report of users, chats,
+sources, processing methods, error counts and the last 200 errors (including
+canonical links for supported publications). Each carousel item counts separately.
+
+Run only one bot per volume: startup removes stale `media/job-<number>` folders.
+Four active jobs share two download slots and one conversion slot. HTTPS downloads
+use a local CONNECT proxy to public addresses on port 443. Source files are limited
+to 200 MiB. Compatible videos keep their original resolution; smaller ready streams
+are preferred over encoding. FFmpeg remuxes or converts incompatible streams and
+targets 48 MiB for oversized inputs, up to 720p and 30 fps when encoding video.
+Requires bash, curl, yt-dlp, nice, ffprobe and ffmpeg with libx264 and AAC.
 
 `bans.json` — persistent lists of blocked user and chat IDs. Blocked updates
 are ignored silently; administrators can manage the lists with the ban
@@ -92,8 +99,8 @@ Pushes to `main` and pull requests run tests. To deploy a release, tag a tested
 commit already on `main` and push the tag:
 
 ```bash
-git tag v0.1.0 <commit>
-git push origin v0.1.0
+git tag v1.1.0 <commit>
+git push origin v1.1.0
 ```
 
 CI runs the tests again, publishes the image, and deploys the exact build by

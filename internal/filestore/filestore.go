@@ -8,7 +8,6 @@ import (
 // FileStore — интерфейс для работы с файлами на диске.
 type FileStore interface {
 	Open(name string) (io.ReadCloser, error)
-	Remove(name string) error
 }
 
 // OSFileStore — реализация FileStore через os-пакет.
@@ -23,10 +22,5 @@ func New(basePath string) *OSFileStore {
 
 // Open открывает файл на чтение.
 func (s *OSFileStore) Open(name string) (io.ReadCloser, error) {
-	return os.Open(s.basePath + name)
-}
-
-// Remove удаляет файл.
-func (s *OSFileStore) Remove(name string) error {
-	return os.Remove(s.basePath + name)
+	return os.OpenInRoot(s.basePath, name)
 }

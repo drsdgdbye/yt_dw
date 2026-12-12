@@ -9,6 +9,7 @@ import (
 
 // BotClient — минимальный интерфейс Telegram Bot API для тестирования.
 type BotClient interface {
+	SendDocument(context.Context, *bot.SendDocumentParams) (*models.Message, error)
 	SendMessage(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error)
 	EditMessageText(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error)
 	SendVideo(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error)

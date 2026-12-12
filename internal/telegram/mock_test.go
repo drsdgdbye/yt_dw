@@ -12,13 +12,18 @@ import (
 )
 
 type mockBot struct {
-	sendMessageFn    func(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error)
+	document          *bot.SendDocumentParams
+	sendMessageFn     func(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error)
 	editMessageTextFn func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error)
-	sendVideoFn      func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error)
-	sendPhotoFn      func(ctx context.Context, params *bot.SendPhotoParams) (*models.Message, error)
-	answerCallbackFn func(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error)
+	sendVideoFn       func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error)
+	sendPhotoFn       func(ctx context.Context, params *bot.SendPhotoParams) (*models.Message, error)
+	answerCallbackFn  func(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error)
 }
 
+func (m *mockBot) SendDocument(_ context.Context, p *bot.SendDocumentParams) (*models.Message, error) {
+	m.document = p
+	return &models.Message{}, nil
+}
 func (m *mockBot) SendMessage(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error) {
 	if m.sendMessageFn != nil {
 		return m.sendMessageFn(ctx, params)
@@ -55,16 +60,21 @@ func (m *mockBot) AnswerCallbackQuery(ctx context.Context, params *bot.AnswerCal
 }
 
 type mockDownloader struct {
+	cleanup        func()
 	downloadFn     func(ctx context.Context, link string, progress func(string)) (string, error)
 	listFn         func(ctx context.Context, link string) ([]downloader.Media, error)
 	downloadItemFn func(ctx context.Context, link string, index int, progress func(string)) (string, error)
 }
 
-func (m *mockDownloader) Download(ctx context.Context, link string, progress func(string)) (string, error) {
-	if m.downloadFn != nil {
-		return m.downloadFn(ctx, link, progress)
+func (m *mockDownloader) Download(ctx context.Context, link string, index int, progress func(string)) (downloader.Result, error) {
+	name := "video.mp4"
+	var err error
+	if index > 0 && m.downloadItemFn != nil {
+		name, err = m.downloadItemFn(ctx, link, index, progress)
+	} else if index == 0 && m.downloadFn != nil {
+		name, err = m.downloadFn(ctx, link, progress)
 	}
-	return "video.mp4", nil
+	return downloader.Result{Name: name, Processing: "original", Cleanup: m.cleanup}, err
 }
 
 func (m *mockDownloader) List(ctx context.Context, link string) ([]downloader.Media, error) {
@@ -74,16 +84,8 @@ func (m *mockDownloader) List(ctx context.Context, link string) ([]downloader.Me
 	return []downloader.Media{{Index: 1, Kind: "video"}}, nil
 }
 
-func (m *mockDownloader) DownloadItem(ctx context.Context, link string, index int, progress func(string)) (string, error) {
-	if m.downloadItemFn != nil {
-		return m.downloadItemFn(ctx, link, index, progress)
-	}
-	return "video.mp4", nil
-}
-
 type mockFileStore struct {
-	openFn   func(name string) (io.ReadCloser, error)
-	removeFn func(name string) error
+	openFn func(name string) (io.ReadCloser, error)
 }
 
 func (m *mockFileStore) Open(name string) (io.ReadCloser, error) {
@@ -91,11 +93,4 @@ func (m *mockFileStore) Open(name string) (io.ReadCloser, error) {
 		return m.openFn(name)
 	}
 	return io.NopCloser(strings.NewReader("data")), nil
-}
-
-func (m *mockFileStore) Remove(name string) error {
-	if m.removeFn != nil {
-		return m.removeFn(name)
-	}
-	return nil
 }

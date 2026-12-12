@@ -29,7 +29,7 @@ func main() {
 		mediaDir          = "/var/tmp/yt_dw/media/"
 	)
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, os.Kill, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	cfg := config.NewConfig("application.yaml")
@@ -37,16 +37,23 @@ func main() {
 
 	dw := downloader.New("script/yt_dw.sh", mediaDir)
 	fs := filestore.New(mediaDir)
-	st := stats.New("/var/tmp/yt_dw/stats.json")
+	if err := dw.CleanStale(); err != nil {
+		log.Fatal(err)
+	}
+	st := stats.New("/var/tmp/yt_dw/statistics.json")
+	if err := st.Load(); err != nil {
+		log.Fatalf("load statistics: %v", err)
+	}
 	bl, err := bans.New("/var/tmp/yt_dw/bans.json")
 	if err != nil {
 		log.Fatalf("load bans error: %v", err)
 	}
-	defer st.Save()
-	go st.StartPeriodicSave(ctx, 30*time.Second)
 	h := telegram.NewHandler(dw, fs, st, bl, cfg.Telegram.AdminIDs)
 
 	opts := []bot.Option{
+		// Start дождётся завершения обработчиков перед финальной записью статистики.
+		bot.WithWorkers(8),
+		bot.WithNotAsyncHandlers(),
 		bot.WithDefaultHandler(func(ctx context.Context, b *bot.Bot, update *models.Update) {
 			h.Default(ctx, b, update)
 		}),
@@ -84,5 +91,12 @@ func main() {
 		log.Fatalf("get bot info: %v", err)
 	}
 	h.RegisterBanCommands(b, me.Username)
+	done := make(chan struct{})
+	go func() { st.StartPeriodicSave(ctx, 30*time.Second); close(done) }()
 	b.Start(ctx)
+	cancel()
+	<-done
+	if err := st.Save(); err != nil {
+		log.Printf("save statistics: %v", err)
+	}
 }

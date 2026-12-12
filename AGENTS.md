@@ -2,30 +2,28 @@
 
 Telegram-бот (один бинарник, `main.go` в корне): принимает ссылку в чате,
 скачивает видео через `bash script/yt_dw.sh` (yt-dlp) и отправляет обратно.
-Лимиты: ≤720p, ≤50 МБ, mp4 без перекодирования.
+Лимиты: MP4 H.264/yuv420p с AAC при наличии звука, ≤50 МиБ. Ограничение 720p и 30 FPS только при перекодировании видео.
 
 ## Команды
 
 - `go test ./...` — основной прогон; ровно это делает CI. Тесты офлайн: сеть, Telegram и yt-dlp не нужны.
 - Перед завершением: `gofmt -l .`, `go vet ./...`, `go build ./...`, `go test -race ./...` (всё проходит на go1.26).
-- `gofmt -l .` уже выдаёт `config/config.go`, `internal/stats/stats_test.go`, `internal/telegram/mock_test.go`, `internal/validator/validator_test.go` — это давний долг. Не форматировать их попутно, только файлы своих изменений.
+- `gofmt -l .` уже выдаёт `config/config.go` — это давний долг. Форматировать только файлы своих изменений.
 - Один тест: `go test ./internal/telegram -run TestHandler_Link -v`.
 - Запуск `go run .` — только из корня репозитория: `application.yaml`, `script/yt_dw.sh` и `/var/tmp/yt_dw` захардкожены относительно CWD. Без `application.yaml` будет `log.Fatalf` (даже если все секреты в env).
 
 ## Устройство
 
-- `main.go` связывает downloader, filestore, stats, bans и Telegram. Downloader получает `SAVE_DIR` из Go, filestore открывает файлы в том же `/var/tmp/yt_dw/media/`; `stats.json`, `bans.json` и cookies остаются в родительском каталоге.
+- `main.go` связывает downloader, filestore, stats, bans и Telegram. Для каждого задания есть `media/job-<номер>/`, после отправки вызывается `Result.Cleanup`. `statistics.json`, `bans.json` и cookies остаются в `/var/tmp/yt_dw`. Старый `stats.json` игнорируется. `/stats` — Markdown в личном чате администратора, до 200 последних ошибок и полные агрегаты.
 - Пакеты по домену: `internal/bans` (постоянные списки заблокированных пользователей/чатов), `internal/downloader` (запуск скрипта), `internal/filestore`, `internal/stats` (JSON, автосейв раз в 30 с и по ctx; username и домены по юзерам для `/stats`; «Обработано» = успешно + неуспешно, каждый элемент карусели — отдельная обработка), `internal/telegram` (handler/client/messages), `internal/validator`, `internal/logger`.
 - `telegram.BotClient` — интерфейс для ручных моков (`mock_test.go`); `downloader.Downloader` и `filestore.FileStore` — интерфейсы, которые потребляет `telegram`.
 
 ## Контракт Go ↔ yt_dw.sh
 
-- `downloader` читает stdout построчно: `[INFO]: ...` → callback прогресса (правит сообщение в Telegram), `[ID]: <файл>` → имя файла (побеждает последняя строка), `[MEDIA]: <N>|<photo|video>` → элементы поста (`List`), прочее → debug. Со stderr: `[ERROR]: <текст>` → `downloader.ScriptError.Reason` (идёт в чат), `[CODE]: <код>` → `.Code` (идёт в `ErrorStats`), остальные строки → error-лог. Каждая ошибка скрипта помечена кодом (`size_limit`, `video_id_error`, `yt_dlp_error`, `media_list_error`, …). Меняя вывод скрипта, обнови парсер и `downloader_test.go`.
-- Режимы скрипта: без флагов — видео; `--list <url>` — элементы поста; `--item N <url>` — конкретный элемент. Для `instagram.com/.../p|tv/<shortcode>/` Handler зовёт `List`: один элемент — сразу, несколько — инлайн-кнопки `1…N` и последняя `All` (callback data `ig:<shortcode>:<N>` и `ig:<shortcode>:all`), выбор обрабатывает `Handler.PickMedia`, `All` — `Handler.sendAllItems`. Тип медиа в кнопках не показывается. Reels и остальные ссылки идут обычным путём.
-- `Handler.sendMedia` по расширению выбирает транспорт: `.jpg/.jpeg/.png/.webp` → `SendPhoto` (имя как есть), иначе принудительно `.mp4` + `SendVideo`. `sendVideo` больше нет.
-- Скрипту нужен `bash`; `ffmpeg` опционален (fallback на готовый поток), `curl` обязателен для скачивания фото (`--item` по картинке), deno ищется в `$HOME/.deno/bin/deno`, cookies — жёстко `/app/script/cookies.txt`.
-- Env скрипта: `SAVE_DIR` (по умолчанию `/var/tmp/yt_dw/media`), `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`. `MAX_SIZE_MB` env не читает: в скрипте жёстко `50`.
-- До загрузки скрипт оценивает размер выбранного формата (`filesize` → `filesize_approx` → `tbr × duration`) и падает с `[CODE]: size_limit`, не качая файл. Для direct-форматов yt-dlp сам отсекает по `Content-Length`, для HLS оценка по `tbr` — единственная защита, `--max-filesize` на HLS не работает.
+- Аргументы: режим, URL, индекс (0 для обычного видео), выбранный формат для `--download`. stdout: `--list` — расширения по строкам, `--metadata` — JSON, `--download` — итоговый путь, `--photo` сохраняет `result.jpg`. Go определяет прогресс, код и этап ошибки; stderr не публикуется. При изменении контракта обновить `downloader_test.go`.
+- Instagram: callback `ig:<shortcode>:<N>` или `ig:<shortcode>:all:<count>`. Старое `:all` вызывает List повторно.
+- Go передаёт `SAVE_DIR`, `MEDIA_PROXY`; параметры сети `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`. Нужны bash, yt-dlp, curl, nice, ffprobe и ffmpeg с libx264 и AAC. Deno в `$HOME/.deno/bin/deno`.
+- Go оценивает размер потоков до загрузки, контролирует размер задания и проверяет результат через ffprobe. Лимит исходника 200 МиБ, цель сжатия 48 МиБ. Реальный тест: `YT_DW_MEDIA_TEST=1 go test ./internal/downloader -run TestRealFFmpeg`.
 
 ## Конфигурация
 
@@ -35,7 +33,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 ## Docker и CI
 
-- `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml` и cookies; prod (по умолчанию) берёт секреты из env, cookies монтируются в `/app/script/cookies.txt`. Контейнер работает от root, поэтому yt-dlp делает host-файл cookies root-owned.
+- `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml` и cookies; prod (по умолчанию) берёт секреты из env, cookies монтируются в `/app/script/cookies.txt` и копируются в каждое задание.
 - Образ каждый раз качает `latest` yt-dlp/deno/ffmpeg при сборке — воспроизводимости нет.
 - `.github/workflows/ci-cd.yaml`: push/PR в `main` запускает тесты; только тег `vX.Y.Z` на коммите из `main` запускает сборку образа и SSH-деплой по digest. Линтера, vet и `-race` в CI нет — гонять локально.
 

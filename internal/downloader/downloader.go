@@ -1,188 +1,301 @@
 package downloader
 
 import (
-	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"syscall"
+	"time"
 )
 
-// Media — элемент поста: номер (1-based) и тип (photo или video).
 type Media struct {
 	Index int
 	Kind  string
 }
-
-// Downloader — интерфейс для скачивания видео и элементов постов.
+type Result struct {
+	Name, Processing string
+	Cleanup          func()
+}
 type Downloader interface {
-	// Download скачивает видео, возвращает имя файла.
-	// progress вызывается с промежуточными статусами.
-	Download(ctx context.Context, link string, progress func(string)) (string, error)
-	// List возвращает элементы поста (фото и видео).
-	List(ctx context.Context, link string) ([]Media, error)
-	// DownloadItem скачивает элемент поста по его номеру (1-based).
-	DownloadItem(ctx context.Context, link string, index int, progress func(string)) (string, error)
+	List(context.Context, string) ([]Media, error)
+	Download(context.Context, string, int, func(string)) (Result, error)
 }
-
-// ScriptError — ошибка bash-скрипта: код для статистики и текст для пользователя.
 type ScriptError struct {
-	Code   string
-	Reason string
-	Err    error
+	Stage, Code, Reason string
+	Err                 error
 }
 
-// Error возвращает текстовое представление ошибки.
-func (e *ScriptError) Error() string {
-	if e.Code == "" {
-		return e.Reason
-	}
-	return e.Code + ": " + e.Reason
+func (e *ScriptError) Error() string { return e.Stage + ": " + e.Code + ": " + e.Reason }
+func (e *ScriptError) Unwrap() error { return e.Err }
+func failure(stage, code string, err error) error {
+	slog.Warn("Ошибка обработки", "stage", stage, "code", code, "error", err)
+	return &ScriptError{stage, code, Description(code), err}
 }
 
-// Unwrap даёт доступ к исходной ошибке процесса.
-func (e *ScriptError) Unwrap() error {
-	return e.Err
-}
-
-// BashDownloader реализует Downloader через bash-скрипт с yt-dlp.
 type BashDownloader struct {
-	scriptPath string
-	saveDir    string
+	script, root            string
+	jobs, downloads, encode chan struct{}
 }
 
-// New создаёт BashDownloader с путём к скрипту и каталогом медиа.
-func New(scriptPath, saveDir string) *BashDownloader {
-	return &BashDownloader{scriptPath: scriptPath, saveDir: saveDir}
+func New(script, root string) *BashDownloader {
+	return &BashDownloader{script, root, make(chan struct{}, 4), make(chan struct{}, 2), make(chan struct{}, 1)}
 }
 
-// Download запускает bash-скрипт, парсит stdout на [INFO] и [ID].
-func (d *BashDownloader) Download(ctx context.Context, link string, progress func(string)) (string, error) {
-	res, err := d.run(ctx, []string{link}, progress)
-	if err != nil {
-		return "", err
+// В production каталог принадлежит одному экземпляру бота.
+func (d *BashDownloader) CleanStale() error {
+	entries, err := os.ReadDir(d.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-
-	return res.fileName, nil
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "job-") {
+			if _, err := strconv.ParseUint(strings.TrimPrefix(e.Name(), "job-"), 10, 64); err == nil {
+				if err = os.RemoveAll(filepath.Join(d.root, e.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+func acquire(ctx context.Context, slots chan struct{}, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return failure("queue", "busy", ctx.Err())
 }
 
-// List возвращает элементы поста, которые отдаёт скрипт.
+type job struct {
+	dir, proxy string
+	d          *BashDownloader
+	cleanup    func()
+}
+
+func (d *BashDownloader) start(ctx context.Context) (job, error) {
+	if err := acquire(ctx, d.jobs, 2*time.Second); err != nil {
+		return job{}, err
+	}
+	if err := os.MkdirAll(d.root, 0700); err != nil {
+		<-d.jobs
+		return job{}, failure("storage", "save_dir_error", err)
+	}
+	dir, err := os.MkdirTemp(d.root, "job-")
+	if err != nil {
+		<-d.jobs
+		return job{}, failure("storage", "save_dir_error", err)
+	}
+	life, cancel := context.WithCancel(ctx)
+	cleanup := func() {
+		cancel()
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Error("Удаление задания", "error", err)
+		}
+		<-d.jobs
+	}
+	proxy, err := mediaProxy(life)
+	if err != nil {
+		cleanup()
+		return job{}, failure("download", "network_error", err)
+	}
+	return job{dir, proxy, d, cleanup}, nil
+}
+
+type limitedBuffer struct {
+	strings.Builder
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	b.Builder.Write(p[:min(n, b.limit-b.Len())])
+	return n, nil
+}
+
+func (j job) run(parent context.Context, stage string, timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = append(cmd.Environ(), "SAVE_DIR="+j.dir, "MEDIA_PROXY="+j.proxy, "NO_PROXY=", "no_proxy=", "TMPDIR="+j.dir)
+	out, diag := limitedBuffer{limit: 16 << 20}, limitedBuffer{limit: 64 << 10}
+	cmd.Stdout = &out
+	cmd.Stderr = &diag
+	done := make(chan struct{})
+	defer close(done)
+	exceeded := make(chan struct{})
+	if stage == "download" {
+		go func() {
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					var size, merged int64
+					entries, _ := os.ReadDir(j.dir)
+					for _, e := range entries {
+						if fi, err := e.Info(); err == nil && !strings.HasSuffix(e.Name(), ".txt") {
+							// При объединении исходные потоки и результат временно сосуществуют.
+							if strings.Contains(e.Name(), ".temp.") {
+								merged += fi.Size()
+							} else {
+								size += fi.Size()
+							}
+						}
+					}
+					if max(size, merged) > maxSource {
+						close(exceeded)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	err := cmd.Run()
+	select {
+	case <-exceeded:
+		return "", failure(stage, "source_size_limit", err)
+	default:
+	}
+	if err != nil {
+		code := classify(stage, diag.String())
+		if stage == "download" && len(args) > 1 && args[1] == "--photo" && code == "download_error" {
+			code = "photo_download_error"
+		}
+		if ctx.Err() != nil {
+			code = stage + "_timeout"
+		}
+		if errors.Is(err, exec.ErrNotFound) {
+			code = "missing_" + name
+		}
+		if name == "nice" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 127 {
+			code = "missing_ffmpeg"
+		}
+		return "", failure(stage, code, err)
+	}
+	if out.Len() == out.limit {
+		return "", failure(stage, "invalid_output", nil)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
 func (d *BashDownloader) List(ctx context.Context, link string) ([]Media, error) {
-	res, err := d.run(ctx, []string{"--list", link}, nil)
+	j, err := d.start(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	return res.media, nil
+	defer j.cleanup()
+	if err = acquire(ctx, d.downloads, 10*time.Second); err != nil {
+		return nil, err
+	}
+	defer func() { <-d.downloads }()
+	out, err := j.run(ctx, "listing", time.Minute, "bash", d.script, "--list", link, "0")
+	if err != nil {
+		return nil, err
+	}
+	var items []Media
+	for _, ext := range strings.Fields(out) {
+		kind := "video"
+		if ext == "NA" {
+			kind = "photo"
+		}
+		items = append(items, Media{len(items) + 1, kind})
+	}
+	if len(items) == 0 || len(items) > 20 {
+		return nil, failure("listing", "media_list_error", nil)
+	}
+	return items, nil
 }
 
-// DownloadItem скачивает элемент поста по его номеру (1-based).
-func (d *BashDownloader) DownloadItem(ctx context.Context, link string, index int, progress func(string)) (string, error) {
-	res, err := d.run(ctx, []string{"--item", strconv.Itoa(index), link}, progress)
+func (d *BashDownloader) Download(ctx context.Context, link string, index int, progress func(string)) (res Result, err error) {
+	if progress == nil {
+		progress = func(string) {}
+	}
+	j, err := d.start(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() {
+		if err != nil {
+			j.cleanup()
+		}
+	}()
+	path, err := j.fetch(ctx, link, index, progress)
+	if err != nil {
+		return Result{}, err
+	}
+	kind := "photo"
+	if path != "result.jpg" {
+		kind, err = j.prepare(ctx, path, progress)
+		if err != nil {
+			return Result{}, err
+		}
+		path = "result.mp4"
+	}
+	return Result{filepath.Join(filepath.Base(j.dir), path), kind, j.cleanup}, nil
+}
+func (j job) fetch(ctx context.Context, link string, index int, progress func(string)) (string, error) {
+	if err := acquire(ctx, j.d.downloads, 10*time.Second); err != nil {
+		return "", err
+	}
+	defer func() { <-j.d.downloads }()
+	progress("Получаю информацию о медиа...")
+	item := strconv.Itoa(index)
+	out, err := j.run(ctx, "metadata", time.Minute, "bash", j.d.script, "--metadata", link, item)
 	if err != nil {
 		return "", err
 	}
-
-	return res.fileName, nil
-}
-
-// result — разобранный вывод скрипта.
-type result struct {
-	fileName string
-	media    []Media
-}
-
-// run запускает bash-скрипт с аргументами, парсит [INFO], [ID], [MEDIA], [ERROR] и [CODE].
-func (d *BashDownloader) run(ctx context.Context, args []string, progress func(string)) (result, error) {
-	cmd := exec.CommandContext(ctx, "bash", append([]string{d.scriptPath}, args...)...)
-	cmd.Env = append(cmd.Environ(), "SAVE_DIR="+d.saveDir)
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return result{}, err
+	var m metadata
+	if err = json.Unmarshal([]byte(out), &m); err != nil || m.ID == "" || m.Live {
+		return "", failure("metadata", "metadata_error", err)
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return result{}, err
-	}
-
-	if err := cmd.Start(); err != nil {
-		return result{}, err
-	}
-
-	var (
-		wg     sync.WaitGroup
-		res    result
-		reason string
-		code   string
-	)
-
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			s := scanner.Text()
-			switch {
-			case strings.HasPrefix(s, "[INFO]: "):
-				if progress != nil {
-					progress(strings.TrimPrefix(s, "[INFO]: "))
-				}
-			case strings.HasPrefix(s, "[ID]: "):
-				res.fileName = strings.TrimPrefix(s, "[ID]: ")
-			case strings.HasPrefix(s, "[MEDIA]: "):
-				if m, ok := parseMedia(strings.TrimPrefix(s, "[MEDIA]: ")); ok {
-					res.media = append(res.media, m)
-				}
-			default:
-				slog.DebugContext(ctx, s)
-			}
+	path := "result.jpg"
+	if index > 0 && len(m.Formats) == 0 && m.Ext == "" && strings.HasPrefix(m.Thumbnail, "https://") {
+		progress("Скачиваю фото...")
+		_, err = j.run(ctx, "download", time.Minute, "bash", j.d.script, "--photo", m.Thumbnail, item)
+	} else {
+		id, code := m.choose()
+		if code != "" {
+			return "", failure("metadata", code, nil)
 		}
-	}()
-
-	go func() {
-		defer wg.Done()
-
-		scanner := bufio.NewScanner(stderr)
-		for scanner.Scan() {
-			s := scanner.Text()
-			switch {
-			case strings.HasPrefix(s, "[ERROR]: "):
-				reason = strings.TrimPrefix(s, "[ERROR]: ")
-			case strings.HasPrefix(s, "[CODE]: "):
-				code = strings.TrimPrefix(s, "[CODE]: ")
-			}
-			slog.ErrorContext(ctx, s)
+		progress("Скачиваю видео...")
+		path, err = j.run(ctx, "download", 5*time.Minute, "bash", j.d.script, "--download", link, item, id)
+		path = strings.TrimPrefix(path, j.dir+"/")
+		if err == nil && (!strings.HasPrefix(path, "source.") || strings.HasSuffix(path, ".part")) {
+			return "", failure("download", "incomplete_download", nil)
 		}
-	}()
-
-	wg.Wait()
-
-	if wErr := cmd.Wait(); wErr != nil {
-		if reason != "" {
-			return result{}, &ScriptError{Code: code, Reason: reason, Err: wErr}
-		}
-		return result{}, wErr
 	}
-
-	return res, nil
-}
-
-// parseMedia разбирает строку "<номер>|<тип>".
-func parseMedia(raw string) (Media, bool) {
-	parts := strings.SplitN(raw, "|", 2)
-	if len(parts) != 2 {
-		return Media{}, false
-	}
-
-	index, err := strconv.Atoi(parts[0])
 	if err != nil {
-		return Media{}, false
+		return "", err
 	}
-
-	return Media{Index: index, Kind: parts[1]}, true
+	if filepath.Base(path) != path {
+		return "", failure("verification", "invalid_output", nil)
+	}
+	info, err := os.Lstat(filepath.Join(j.dir, path))
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", failure("download", "incomplete_download", err)
+	}
+	if info.Size() > maxSource {
+		return "", failure("download", "source_size_limit", fmt.Errorf("%d bytes", info.Size()))
+	}
+	return path, nil
 }

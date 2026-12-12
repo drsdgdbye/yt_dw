@@ -38,28 +38,12 @@ func TestOpen_Success(t *testing.T) {
 	}
 }
 
-func TestRemove_NotFound(t *testing.T) {
-	s := New("/nonexistent/")
-	err := s.Remove("test.txt")
-	if err == nil {
-		t.Fatal("expected error for nonexistent file")
-	}
-}
-
-func TestRemove_Success(t *testing.T) {
+func TestOpen_Outside(t *testing.T) {
 	dir := t.TempDir()
-	s := New(dir + "/")
-
-	path := dir + "/test.txt"
-	if err := os.WriteFile(path, []byte("data"), 0644); err != nil {
+	if err := os.Symlink("..", dir+"/outside"); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := s.Remove("test.txt"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("file should have been removed")
+	if _, err := New(dir).Open("outside"); err == nil {
+		t.Fatal("выход из каталога")
 	}
 }
