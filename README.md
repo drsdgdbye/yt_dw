@@ -8,10 +8,15 @@
 ```
 
 A Telegram bot that downloads videos by link and sends them straight to the chat.
-v1.1.0: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
+v1.2.0: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
 (YouTube and hundreds of other sites).
 
 ## Commands
+
+For Instagram carousels, choose a button or type `3 1 5` or `All` within 10 minutes.
+In groups, reply to the picker. Each user selects from their latest picker in that chat.
+Photos and videos are sent together in selection order, without duplicates, in albums
+of up to ten. If only one item is available, it is sent individually.
 
 - `/start` — greeting
 - `/stats` — statistics (admins only, see `admin_ids`)
@@ -99,8 +104,8 @@ Pushes to `main` and pull requests run tests. To deploy a release, tag a tested
 commit already on `main` and push the tag:
 
 ```bash
-git tag v1.1.0 <commit>
-git push origin v1.1.0
+git tag v1.2.0 <commit>
+git push origin v1.2.0
 ```
 
 CI runs the tests again, publishes the image, and deploys the exact build by

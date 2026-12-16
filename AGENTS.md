@@ -22,6 +22,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 - Аргументы: режим, URL, индекс (0 для обычного видео), выбранный формат для `--download`. stdout: `--list` — расширения по строкам, `--metadata` — JSON, `--download` — итоговый путь, `--photo` сохраняет `result.jpg`. Go определяет прогресс, код и этап ошибки; stderr не публикуется. При изменении контракта обновить `downloader_test.go`.
 - Instagram: callback `ig:<shortcode>:<N>` или `ig:<shortcode>:all:<count>`. Старое `:all` вызывает List повторно.
+- Текстовый выбор по чату и пользователю живёт 10 минут, в группе — ответ на клавиатуру. Альбомы до 10 элементов, два параллельно. На Linux открытый файл доступен после Cleanup: освобождай слот задания до скачивания следующего элемента.
 - Go передаёт `SAVE_DIR`, `MEDIA_PROXY`; параметры сети `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`. Нужны bash, yt-dlp, curl, nice, ffprobe и ffmpeg с libx264 и AAC. Deno в `$HOME/.deno/bin/deno`.
 - Go оценивает размер потоков до загрузки, контролирует размер задания и проверяет результат через ffprobe. Лимит исходника 200 МиБ, цель сжатия 48 МиБ. Реальный тест: `YT_DW_MEDIA_TEST=1 go test ./internal/downloader -run TestRealFFmpeg`.
 

@@ -25,6 +25,8 @@ import (
 
 // Handler — основной обработчик команд и сообщений бота.
 type Handler struct {
+	choices    *selections
+	albums     chan struct{}
 	downloader downloader.Downloader
 	store      filestore.FileStore
 	stats      *stats.Stats
@@ -34,7 +36,7 @@ type Handler struct {
 
 // NewHandler создаёт Handler с переданными зависимостями.
 func NewHandler(d downloader.Downloader, s filestore.FileStore, st *stats.Stats, bl *bans.BanList, adminIDs []int64) *Handler {
-	return &Handler{downloader: d, store: s, stats: st, bans: bl, adminIDs: adminIDs}
+	return &Handler{downloader: d, store: s, stats: st, bans: bl, adminIDs: adminIDs, albums: make(chan struct{}, 2), choices: newSelections()}
 }
 
 // Start — обработчик /start. Отвечает приветствием и считает новый чат.
@@ -105,6 +107,7 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 		return
 	}
 
+	h.choices.remember(e, msgID, code, len(items))
 	h.sendPicker(ctx, b, chatID, msgID, code, items)
 }
 
@@ -127,46 +130,18 @@ func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID
 	return h.sendMedia(ctx, b, chatID, msgID, res.Name, e)
 }
 
-// sendAllItems скачивает и отправляет все элементы поста по порядку.
-func (h *Handler) sendAllItems(ctx context.Context, b BotClient, chatID int64, msgID int, link string, e stats.Event, count int) {
-	var items []downloader.Media
-	var err error
-	if count == 0 {
-		items, err = h.downloader.List(ctx, link)
-	} else {
-		for i := range count {
-			items = append(items, downloader.Media{Index: i + 1})
-		}
-	}
-	if err != nil {
-		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
-		slog.ErrorContext(ctx, "listing media", "error", err, "chatID", chatID)
-		h.failed(e, "listing", downloadErrorCode(err))
-		return
-	}
-
-	sent := 0
-	for _, item := range items {
-		EditMessage(ctx, b, chatID, msgID, fmt.Sprintf("Скачиваю %d из %d...", item.Index, len(items)))
-		if ctx.Err() != nil {
-			return
-		}
-		if h.sendItem(ctx, b, chatID, msgID, link, item.Index, e) {
-			sent++
-		}
-	}
-
-	EditMessage(ctx, b, chatID, msgID, fmt.Sprintf("Готово: %d из %d", sent, len(items)))
-}
-
 // sendPicker показывает инлайн-кнопки для выбора элемента поста.
 func (h *Handler) sendPicker(ctx context.Context, b BotClient, chatID int64, msgID int, code string, items []downloader.Media) {
 	const perRow = 5
 
 	buttons := make([]models.InlineKeyboardButton, 0, len(items))
 	for _, item := range items {
+		icon := "🎬 "
+		if item.Kind == "photo" {
+			icon = "🖼 "
+		}
 		buttons = append(buttons, models.InlineKeyboardButton{
-			Text:         strconv.Itoa(item.Index),
+			Text:         icon + strconv.Itoa(item.Index),
 			CallbackData: fmt.Sprintf("ig:%s:%d", code, item.Index),
 		})
 	}
@@ -181,8 +156,12 @@ func (h *Handler) sendPicker(ctx context.Context, b BotClient, chatID int64, msg
 		CallbackData: fmt.Sprintf("ig:%s:all:%d", code, len(items)),
 	}})
 
+	hint := "Напиши в чат"
+	if chatID < 0 {
+		hint = "Ответь на это сообщение:"
+	}
 	EditMessageWithKeyboard(ctx, b, chatID, msgID,
-		fmt.Sprintf("В посте %d медиа. Выбери, что отправить:", len(items)),
+		fmt.Sprintf("В посте %d медиа. Выбери кнопкой или отправь несколько номеров через пробел.\n%s 1 2 или All (в течение 10 минут).", len(items), hint),
 		&models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
@@ -219,14 +198,23 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 	link := "https://www.instagram.com/p/" + code + "/"
 
 	e := newEvent(chat, &cq.From, link)
-	ClearKeyboard(ctx, b, chatID, msgID, "Скачиваю...")
-
-	if all {
-		h.sendAllItems(ctx, b, chatID, msgID, link, e, index)
+	if !h.choices.button(e, msgID, code) {
 		return
 	}
-
-	h.sendItem(ctx, b, chatID, msgID, link, index, e)
+	if all {
+		if index == 0 {
+			items, err := h.downloader.List(ctx, link)
+			if err != nil {
+				EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
+				h.failed(e, "listing", downloadErrorCode(err))
+				return
+			}
+			index = len(items)
+		}
+		h.sendSelection(ctx, b, msgID, e, allIndices(index))
+		return
+	}
+	h.sendSelection(ctx, b, msgID, e, []int{index})
 }
 
 // Stats — обработчик /stats. Выдаёт отчёт статистики только администраторам.
@@ -310,7 +298,9 @@ func (h *Handler) Default(ctx context.Context, b BotClient, update *models.Updat
 		return
 	}
 
-	SendMessage(ctx, b, update.Message.Chat.ID, "Отправь мне полную ссылку на видео в формате: `https://link.to/your/video`")
+	if !h.pickText(ctx, b, update.Message) {
+		SendMessage(ctx, b, update.Message.Chat.ID, "Отправь мне полную ссылку на видео в формате: `https://link.to/your/video`")
+	}
 }
 
 // downloadByLink запускает скачивание видео (item == 0) или элемента поста.
@@ -389,16 +379,7 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 	if svErr != nil {
 		EditMessage(ctx, b, chatID, msgID, "Не удалось отправить "+kind+" 😢")
 		slog.ErrorContext(ctx, "sending media", "error", svErr, "chatID", chatID)
-		code := "send_error"
-		switch {
-		case bot.IsTooManyRequestsError(svErr):
-			code = "telegram_rate_limit"
-		case errors.Is(svErr, context.DeadlineExceeded):
-			code = "telegram_timeout"
-		case errors.Is(svErr, bot.ErrorForbidden):
-			code = "telegram_forbidden"
-		}
-		h.failed(e, "upload", code)
+		h.failed(e, "upload", uploadCode(svErr, "send_error"))
 		return false
 	}
 

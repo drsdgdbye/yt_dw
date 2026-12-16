@@ -12,12 +12,17 @@ import (
 )
 
 type mockBot struct {
+	groupFn           func(*bot.SendMediaGroupParams) error
 	document          *bot.SendDocumentParams
 	sendMessageFn     func(ctx context.Context, params *bot.SendMessageParams) (*models.Message, error)
 	editMessageTextFn func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error)
 	sendVideoFn       func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error)
 	sendPhotoFn       func(ctx context.Context, params *bot.SendPhotoParams) (*models.Message, error)
 	answerCallbackFn  func(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error)
+}
+
+func (m *mockBot) SendMediaGroup(_ context.Context, p *bot.SendMediaGroupParams) ([]*models.Message, error) {
+	return nil, m.groupFn(p)
 }
 
 func (m *mockBot) SendDocument(_ context.Context, p *bot.SendDocumentParams) (*models.Message, error) {

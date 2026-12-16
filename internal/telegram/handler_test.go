@@ -562,7 +562,7 @@ func TestHandler_Link_InstagramPicker(t *testing.T) {
 	if len(markup.InlineKeyboard) != 2 || len(markup.InlineKeyboard[0]) != 3 {
 		t.Fatalf("expected 3 number buttons and an All row, got %v", markup.InlineKeyboard)
 	}
-	wantText := []string{"1", "2", "3"}
+	wantText := []string{"🖼 1", "🎬 2", "🖼 3"}
 	wantData := []string{"ig:DdJM-xIE2Lx:1", "ig:DdJM-xIE2Lx:2", "ig:DdJM-xIE2Lx:3"}
 	for i, btn := range markup.InlineKeyboard[0] {
 		if btn.Text != wantText[i] || btn.CallbackData != wantData[i] {
@@ -688,10 +688,7 @@ func TestHandler_PickMedia_All(t *testing.T) {
 			edits = append(edits, params.Text)
 			return &models.Message{}, nil
 		},
-		sendVideoFn: func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error) {
-			sent++
-			return &models.Message{}, nil
-		},
+		groupFn: func(p *bot.SendMediaGroupParams) error { sent = len(p.Media); return nil },
 	}
 	dl := &mockDownloader{
 		listFn: func(ctx context.Context, link string) ([]downloader.Media, error) {
