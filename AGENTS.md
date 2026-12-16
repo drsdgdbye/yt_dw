@@ -35,7 +35,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 ## Docker и CI
 
 - `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml` и cookies; prod (по умолчанию) берёт секреты из env, cookies монтируются в `/app/script/cookies.txt` и копируются в каждое задание.
-- Образ каждый раз качает `latest` yt-dlp/deno/ffmpeg при сборке — воспроизводимости нет.
+- Образ берёт ffmpeg и ffprobe из Debian, yt-dlp и deno — latest.
 - `.github/workflows/ci-cd.yaml`: push/PR в `main` запускает тесты; только тег `vX.Y.Z` на коммите из `main` запускает сборку образа и SSH-деплой по digest. Линтера, vet и `-race` в CI нет — гонять локально.
 
 ## Соглашения

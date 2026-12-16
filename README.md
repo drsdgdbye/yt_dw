@@ -8,7 +8,7 @@
 ```
 
 A Telegram bot that downloads videos by link and sends them straight to the chat.
-v1.2.0: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
+v1.2.1: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
 (YouTube and hundreds of other sites).
 
 ## Commands
@@ -104,8 +104,8 @@ Pushes to `main` and pull requests run tests. To deploy a release, tag a tested
 commit already on `main` and push the tag:
 
 ```bash
-git tag v1.2.0 <commit>
-git push origin v1.2.0
+git tag v1.2.1 <commit>
+git push origin v1.2.1
 ```
 
 CI runs the tests again, publishes the image, and deploys the exact build by

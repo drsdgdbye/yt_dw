@@ -36,13 +36,12 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
-        unzip \
-        xz-utils && \
+        unzip && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /dl/.deno/bin
 
 # yt-dlp (standalone binary, no python needed)
-RUN curl -L \
+RUN curl -fsSL --retry 3 \
     https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
     -o /dl/yt-dlp && \
     chmod +x /dl/yt-dlp
@@ -50,15 +49,6 @@ RUN curl -L \
 # Deno — ставим в /root/.deno/bin/deno (путь, который ждёт yt_dw.sh)
 RUN curl -fsSL https://deno.land/install.sh | sh && \
     cp /root/.deno/bin/deno /dl/.deno/bin/deno
-
-# ffmpeg (static build, glibc)
-RUN curl -L \
-    https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
-    -o /tmp/ffmpeg.tar.xz && \
-    tar -xJf /tmp/ffmpeg.tar.xz \
-        -C /dl \
-        --strip-components=1 \
-        --wildcards '*/ffmpeg' '*/ffprobe'
 
 # ============================================================
 # Stage 3: Runtime
@@ -70,7 +60,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
-        curl && \
+        curl ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
 # -------------------------
@@ -88,8 +78,6 @@ WORKDIR /app
 
 COPY --from=downloads /dl/yt-dlp /usr/local/bin/yt-dlp
 COPY --from=downloads /dl/.deno/bin/deno /root/.deno/bin/deno
-COPY --from=downloads /dl/ffmpeg /usr/local/bin/ffmpeg
-COPY --from=downloads /dl/ffprobe /usr/local/bin/ffprobe
 RUN ffmpeg -hide_banner -encoders | grep -qw libx264 && ffmpeg -hide_banner -encoders | grep -qw aac && ffprobe -version
 
 COPY --from=builder /out/app ./app
