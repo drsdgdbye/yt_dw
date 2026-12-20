@@ -47,7 +47,7 @@ func (h *Handler) Start(ctx context.Context, b BotClient, update *models.Update)
 	}
 
 	h.stats.Start()
-	SendMessage(ctx, b, update.Message.Chat.ID, "Стартуем 🚀")
+	SendMessage(ctx, b, update.Message.Chat.ID, "Let's go! Send me a video link. 🚀")
 }
 
 // Link — обработчик ссылок. Валидирует, скачивает, отправляет видео, собирает статистику.
@@ -61,7 +61,7 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 	link := strings.TrimSpace(update.Message.Text)
 	e := newEvent(update.Message.Chat, update.Message.From, link)
 
-	m, sendErr := SendMessageWith(ctx, b, chatID, "Проверяю ссылку...")
+	m, sendErr := SendMessageWith(ctx, b, chatID, "Checking the link...")
 
 	if sendErr != nil || m == nil {
 		if sendErr != nil {
@@ -73,7 +73,7 @@ func (h *Handler) Link(ctx context.Context, b BotClient, update *models.Update) 
 	msgID := m.ID
 
 	if !validator.IsValidURL(link) {
-		EditMessage(ctx, b, chatID, msgID, "Ссылка не валидна 😔")
+		EditMessage(ctx, b, chatID, msgID, "Invalid link. Please send a full HTTPS URL. 😔")
 		e.Domain = ""
 		h.failed(e, "validation", "invalid_url")
 		return
@@ -98,7 +98,7 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 	}
 
 	if len(items) == 0 {
-		EditMessage(ctx, b, chatID, msgID, "В посте нет медиа 😔")
+		EditMessage(ctx, b, chatID, msgID, "No photos or videos found in this post. 😔")
 		h.failed(e, "listing", "media_list_error")
 		return
 	}
@@ -128,6 +128,7 @@ func (h *Handler) sendItem(ctx context.Context, b BotClient, chatID int64, msgID
 		defer res.Cleanup()
 	}
 	e.Processing = res.Processing
+	e.Reason = res.Reason
 	return h.sendMedia(ctx, b, chatID, msgID, res.Name, e)
 }
 
@@ -157,12 +158,12 @@ func (h *Handler) sendPicker(ctx context.Context, b BotClient, chatID int64, msg
 		CallbackData: fmt.Sprintf("ig:%s:all:%d", code, len(items)),
 	}})
 
-	hint := "Напиши в чат"
+	hint := "Send the numbers"
 	if chatID < 0 {
-		hint = "Ответь на это сообщение:"
+		hint = "Reply to this message with the numbers"
 	}
 	EditMessageWithKeyboard(ctx, b, chatID, msgID,
-		fmt.Sprintf("В посте %d медиа. Выбери кнопкой или отправь несколько номеров через пробел.\n%s 1 2 или All (в течение 10 минут).", len(items), hint),
+		fmt.Sprintf("This post has %d items. Tap a button or select several items within 10 minutes.\n%s separated by spaces (e.g. 1 2), or type All.", len(items), hint),
 		&models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
@@ -230,7 +231,7 @@ func (h *Handler) Stats(ctx context.Context, b BotClient, update *models.Update)
 	}
 
 	if update.Message.Chat.Type != models.ChatTypePrivate {
-		SendMessage(ctx, b, update.Message.Chat.ID, "Запроси отчёт в личном чате с ботом.")
+		SendMessage(ctx, b, update.Message.Chat.ID, "Send /stats in a private chat with me to get the report.")
 		return
 	}
 	caption, report := h.stats.Report()
@@ -238,13 +239,13 @@ func (h *Handler) Stats(ctx context.Context, b BotClient, update *models.Update)
 		report.WriteString(h.SourceReport())
 	}
 	if report.Len() > 50<<20 {
-		SendMessage(ctx, b, update.Message.Chat.ID, "Отчёт превышает лимит Telegram.")
+		SendMessage(ctx, b, update.Message.Chat.ID, "The report exceeds Telegram's file size limit.")
 		return
 	}
 	_, err := b.SendDocument(ctx, &bot.SendDocumentParams{ChatID: update.Message.Chat.ID, Caption: caption, Document: &models.InputFileUpload{Filename: time.Now().UTC().Format("stats_2006-01-02_15-04-05.md"), Data: report}})
 	if err != nil {
 		slog.ErrorContext(ctx, "Отправка отчёта", "error", err)
-		SendMessage(ctx, b, update.Message.Chat.ID, "Не удалось отправить отчёт.")
+		SendMessage(ctx, b, update.Message.Chat.ID, "Couldn't send the report.")
 	}
 }
 
@@ -261,11 +262,11 @@ func (h *Handler) ResetStats(ctx context.Context, b BotClient, update *models.Up
 
 	if err := h.stats.Reset(); err != nil {
 		slog.ErrorContext(ctx, "resetting stats", "error", err)
-		SendMessage(ctx, b, update.Message.Chat.ID, "Не удалось обнулить статистику.")
+		SendMessage(ctx, b, update.Message.Chat.ID, "Couldn't reset the statistics.")
 		return
 	}
 
-	SendMessage(ctx, b, update.Message.Chat.ID, "Статистика обнулена.")
+	SendMessage(ctx, b, update.Message.Chat.ID, "Statistics reset.")
 }
 
 // isAdmin проверяет, есть ли userID в списке администраторов.
@@ -303,7 +304,7 @@ func (h *Handler) Default(ctx context.Context, b BotClient, update *models.Updat
 	}
 
 	if !h.pickText(ctx, b, update.Message) {
-		SendMessage(ctx, b, update.Message.Chat.ID, "Отправь мне полную ссылку на видео в формате: `https://link.to/your/video`")
+		SendMessage(ctx, b, update.Message.Chat.ID, "Send me a full video link, like https://link.to/your/video")
 	}
 }
 
@@ -328,7 +329,7 @@ func downloadErrorMessage(err error) string {
 	if errors.As(err, &scriptErr) && scriptErr.Reason != "" {
 		return scriptErr.Reason
 	}
-	return "Что-то пошло не так"
+	return "Something went wrong."
 }
 
 // downloadErrorCode возвращает категорию ошибки для статистики.
@@ -343,7 +344,7 @@ func downloadErrorCode(err error) string {
 // sendMedia открывает файл, отправляет фото или видео и обновляет статистику.
 func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgID int, fileName string, e stats.Event) bool {
 	if !filepath.IsLocal(fileName) || (!isImageFile(fileName) && filepath.Ext(fileName) != ".mp4") {
-		EditMessage(ctx, b, chatID, msgID, "Не удалось скачать медиа 😢")
+		EditMessage(ctx, b, chatID, msgID, "Couldn't download the media. 😢")
 		slog.ErrorContext(ctx, "failing download media", "fileName", fileName)
 		h.failed(e, "download", "download_error")
 		return false
@@ -351,21 +352,21 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 
 	photo := isImageFile(fileName)
 	fn := filepath.Base(fileName)
-	kind := "фото"
+	kind := "photo"
 	if !photo {
-		kind = "видео"
+		kind = "video"
 	}
 
 	file, err := h.store.Open(fileName)
 	if err != nil {
-		EditMessage(ctx, b, chatID, msgID, "Не удалось открыть "+kind+" 😢")
+		EditMessage(ctx, b, chatID, msgID, "Couldn't open the "+kind+". 😢")
 		slog.ErrorContext(ctx, "opening file", "error", err, "fileName", fileName)
 		h.failed(e, "storage", "open_error")
 		return false
 	}
 	defer file.Close()
 
-	EditMessage(ctx, b, chatID, msgID, "Отправляю...")
+	EditMessage(ctx, b, chatID, msgID, "Sending...")
 
 	var svErr error
 	if photo {
@@ -381,7 +382,7 @@ func (h *Handler) sendMedia(ctx context.Context, b BotClient, chatID int64, msgI
 	}
 
 	if svErr != nil {
-		EditMessage(ctx, b, chatID, msgID, "Не удалось отправить "+kind+" 😢")
+		EditMessage(ctx, b, chatID, msgID, "Couldn't send the "+kind+". 😢")
 		slog.ErrorContext(ctx, "sending media", "error", svErr, "chatID", chatID)
 		h.failed(e, "upload", uploadCode(svErr, "send_error"))
 		return false

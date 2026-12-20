@@ -8,7 +8,7 @@
 ```
 
 A Telegram bot that downloads videos by link and sends them straight to the chat.
-v1.2.1: MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
+MP4 (H.264/yuv420p, AAC if audio is present), ≤50 MiB; powered by yt-dlp
 (YouTube and hundreds of other sites).
 
 ## Commands
@@ -96,6 +96,9 @@ use a local CONNECT proxy to public addresses on port 443. Source files are limi
 to 200 MiB. Compatible videos keep their original resolution; smaller ready streams
 are preferred over encoding. FFmpeg remuxes or converts incompatible streams and
 targets 48 MiB for oversized inputs, up to 720p and 30 fps when encoding video.
+Direct MP4 streams with missing codec metadata are checked before resorting to
+known incompatible streams. Compatibility-only video encoding uses CRF 23.
+From v1.3.1, `/stats` includes processing by source and conversion reasons.
 Requires bash, curl, yt-dlp, nice, ffprobe and ffmpeg with libx264 and AAC.
 
 `bans.json` — persistent lists of blocked user and chat IDs. Blocked updates

@@ -114,7 +114,7 @@ func (h *Handler) pickText(ctx context.Context, b BotClient, m *models.Message) 
 		return m.Chat.ID < 0
 	}
 	if len(ids) == 0 {
-		SendMessage(ctx, b, m.Chat.ID, fmt.Sprintf("Укажи номера от 1 до %d через пробел, например: 1 2. Или напиши All.", p.count))
+		SendMessage(ctx, b, m.Chat.ID, fmt.Sprintf("Enter numbers from 1 to %d separated by spaces (e.g. 1 2), or type All.", p.count))
 		return true
 	}
 	e := newEvent(m.Chat, m.From, "https://www.instagram.com/p/"+p.code+"/")

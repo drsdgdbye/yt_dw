@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,8 +23,8 @@ type Media struct {
 	Kind  string
 }
 type Result struct {
-	Name, Processing string
-	Cleanup          func()
+	Name, Processing, Reason string
+	Cleanup                  func()
 }
 type Downloader interface {
 	List(context.Context, string) ([]Media, error)
@@ -84,9 +85,10 @@ func acquire(ctx context.Context, slots chan struct{}, wait time.Duration) error
 }
 
 type job struct {
-	dir, proxy string
-	d          *BashDownloader
-	cleanup    func()
+	domain, formatID, reason string
+	dir, proxy               string
+	d                        *BashDownloader
+	cleanup                  func()
 }
 
 func (d *BashDownloader) start(ctx context.Context) (job, error) {
@@ -115,7 +117,7 @@ func (d *BashDownloader) start(ctx context.Context) (job, error) {
 		cleanup()
 		return job{}, failure("download", "network_error", err)
 	}
-	return job{dir, proxy, d, cleanup}, nil
+	return job{dir: dir, proxy: proxy, d: d, cleanup: cleanup}, nil
 }
 
 type limitedBuffer struct {
@@ -274,14 +276,14 @@ func (d *BashDownloader) Download(ctx context.Context, link string, index int, p
 		}
 		path = "result.mp4"
 	}
-	return Result{filepath.Join(filepath.Base(j.dir), path), kind, j.cleanup}, nil
+	return Result{Name: filepath.Join(filepath.Base(j.dir), path), Processing: kind, Reason: j.reason, Cleanup: j.cleanup}, nil
 }
-func (j job) fetch(ctx context.Context, link string, index int, progress func(string)) (string, error) {
+func (j *job) fetch(ctx context.Context, link string, index int, progress func(string)) (string, error) {
 	if err := acquire(ctx, j.d.downloads, 10*time.Second); err != nil {
 		return "", err
 	}
 	defer func() { <-j.d.downloads }()
-	progress("Получаю информацию о медиа...")
+	progress("Fetching media details...")
 	item := strconv.Itoa(index)
 	out, err := j.run(ctx, "metadata", time.Minute, "bash", j.d.script, "--metadata", link, item)
 	if err != nil {
@@ -293,14 +295,18 @@ func (j job) fetch(ctx context.Context, link string, index int, progress func(st
 	}
 	path := "result.jpg"
 	if index > 0 && len(m.Formats) == 0 && m.Ext == "" && strings.HasPrefix(m.Thumbnail, "https://") {
-		progress("Скачиваю фото...")
+		progress("Downloading photo...")
 		_, err = j.run(ctx, "download", time.Minute, "bash", j.d.script, "--photo", m.Thumbnail, item)
 	} else {
 		id, code := m.choose()
 		if code != "" {
 			return "", failure("metadata", code, nil)
 		}
-		progress("Скачиваю видео...")
+		progress("Downloading video...")
+		if u, err := url.Parse(link); err == nil {
+			j.domain = u.Hostname()
+		}
+		j.formatID = id
 		path, err = j.run(ctx, "download", 5*time.Minute, "bash", j.d.script, "--download", link, item, id)
 		path = strings.TrimPrefix(path, j.dir+"/")
 		if err == nil && (!strings.HasPrefix(path, "source.") || strings.HasSuffix(path, ".part")) {

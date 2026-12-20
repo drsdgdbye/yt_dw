@@ -67,7 +67,7 @@ func TestHandler_Start_Success(t *testing.T) {
 			if params.ChatID != int64(42) {
 				t.Errorf("got chatID %v, want 42", params.ChatID)
 			}
-			if params.Text != "Стартуем 🚀" {
+			if params.Text != "Let's go! Send me a video link. 🚀" {
 				t.Errorf("got text %q", params.Text)
 			}
 			return &models.Message{}, nil
@@ -126,7 +126,7 @@ func TestHandler_Link_InvalidURL(t *testing.T) {
 	h.Link(context.Background(), b, &models.Update{
 		Message: &models.Message{Text: "not a url"},
 	})
-	if errorEdit != "Ссылка не валидна 😔" {
+	if errorEdit != "Invalid link. Please send a full HTTPS URL. 😔" {
 		t.Errorf("got edit %q", errorEdit)
 	}
 }
@@ -151,8 +151,8 @@ func TestHandler_Link_DownloadFails(t *testing.T) {
 	h.Link(context.Background(), b, &models.Update{
 		Message: &models.Message{Text: "https://youtube.com/watch?v=test"},
 	})
-	if len(edits) != 1 || edits[0] != "Что-то пошло не так" {
-		t.Errorf("expected 'Что-то пошло не так', got %v", edits)
+	if len(edits) != 1 || edits[0] != "Something went wrong." {
+		t.Errorf("expected a generic error, got %v", edits)
 	}
 }
 
@@ -176,8 +176,8 @@ func TestHandler_Link_PartFile(t *testing.T) {
 	h.Link(context.Background(), b, &models.Update{
 		Message: &models.Message{Text: "https://youtube.com/watch?v=test"},
 	})
-	if len(edits) < 1 || edits[len(edits)-1] != "Не удалось скачать медиа 😢" {
-		t.Errorf("expected 'Не удалось скачать видео', got %v", edits)
+	if len(edits) < 1 || edits[len(edits)-1] != "Couldn't download the media. 😢" {
+		t.Errorf("expected a download error, got %v", edits)
 	}
 }
 
@@ -212,7 +212,7 @@ func TestHandler_Link_Success(t *testing.T) {
 func TestHandler_sendMedia_EmptyFileName(t *testing.T) {
 	b := &mockBot{
 		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
-			if params.Text != "Не удалось скачать медиа 😢" {
+			if params.Text != "Couldn't download the media. 😢" {
 				t.Errorf("got text %q", params.Text)
 			}
 			return &models.Message{}, nil
@@ -225,7 +225,7 @@ func TestHandler_sendMedia_EmptyFileName(t *testing.T) {
 func TestHandler_sendMedia_PartFile(t *testing.T) {
 	b := &mockBot{
 		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
-			if params.Text != "Не удалось скачать медиа 😢" {
+			if params.Text != "Couldn't download the media. 😢" {
 				t.Errorf("got text %q", params.Text)
 			}
 			return &models.Message{}, nil
@@ -238,7 +238,7 @@ func TestHandler_sendMedia_PartFile(t *testing.T) {
 func TestHandler_sendMedia_FileNotFound(t *testing.T) {
 	b := &mockBot{
 		editMessageTextFn: func(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error) {
-			if params.Text != "Не удалось открыть видео 😢" {
+			if params.Text != "Couldn't open the video. 😢" {
 				t.Errorf("got text %q", params.Text)
 			}
 			return &models.Message{}, nil
@@ -261,8 +261,8 @@ func TestHandler_sendMedia_SendFails(t *testing.T) {
 			return &models.Message{}, nil
 		},
 		sendVideoFn: func(ctx context.Context, params *bot.SendVideoParams) (*models.Message, error) {
-			if len(edits) == 0 || edits[len(edits)-1] != "Отправляю..." {
-				t.Error("expected 'Отправляю...' edit before SendVideo")
+			if len(edits) == 0 || edits[len(edits)-1] != "Sending..." {
+				t.Error("expected 'Sending...' edit before SendVideo")
 			}
 			return nil, errors.New("send error")
 		},
@@ -271,7 +271,7 @@ func TestHandler_sendMedia_SendFails(t *testing.T) {
 	h := newTestHandler(t, &mockDownloader{}, fs)
 	h.sendMedia(context.Background(), b, 100, 1, "video.mp4", stats.Event{})
 
-	if len(edits) < 2 || edits[len(edits)-1] != "Не удалось отправить видео 😢" {
+	if len(edits) < 2 || edits[len(edits)-1] != "Couldn't send the video. 😢" {
 		t.Errorf("expected error edit, got %v", edits)
 	}
 }
@@ -351,7 +351,7 @@ func TestHandler_downloadByLink_Error(t *testing.T) {
 	if fn.Name != "" {
 		t.Errorf("got %q, want empty", fn.Name)
 	}
-	if errorEdit != "Что-то пошло не так" {
+	if errorEdit != "Something went wrong." {
 		t.Errorf("got edit %q", errorEdit)
 	}
 }
@@ -416,7 +416,7 @@ func TestHandler_Stats_Success(t *testing.T) {
 			Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
 		},
 	})
-	if b.document == nil || !strings.Contains(b.document.Caption, "Статистика бота") || !strings.HasSuffix(b.document.Document.(*models.InputFileUpload).Filename, ".md") {
+	if b.document == nil || !strings.Contains(b.document.Caption, "Bot statistics") || !strings.HasSuffix(b.document.Document.(*models.InputFileUpload).Filename, ".md") {
 		t.Errorf("expected report, got %q", sentText)
 	}
 }
@@ -445,8 +445,8 @@ func TestHandler_downloadByLink_Progress(t *testing.T) {
 	}
 	dl := &mockDownloader{
 		downloadFn: func(ctx context.Context, link string, progress func(string)) (string, error) {
-			progress("Загружаю...")
-			progress("Конвертирую...")
+			progress("Downloading...")
+			progress("Converting...")
 			return "done.mp4", nil
 		},
 	}
@@ -458,7 +458,7 @@ func TestHandler_downloadByLink_Progress(t *testing.T) {
 	if fn.Name != "done.mp4" {
 		t.Errorf("got %q, want %q", fn.Name, "done.mp4")
 	}
-	if len(progressEdits) != 2 || progressEdits[0] != "Загружаю..." || progressEdits[1] != "Конвертирую..." {
+	if len(progressEdits) != 2 || progressEdits[0] != "Downloading..." || progressEdits[1] != "Converting..." {
 		t.Errorf("got progress edits %v", progressEdits)
 	}
 }
@@ -474,7 +474,7 @@ func TestHandler_Link_SizeLimit(t *testing.T) {
 			return &models.Message{}, nil
 		},
 	}
-	reason := "Видео не влезет в лимит 50MB: оценка ~284.1MB."
+	reason := "The estimated video size of 284.1 MiB exceeds the 50 MiB limit."
 	dl := &mockDownloader{
 		downloadFn: func(ctx context.Context, link string, progress func(string)) (string, error) {
 			return "", &downloader.ScriptError{Code: "size_limit", Reason: reason}
@@ -721,7 +721,7 @@ func TestHandler_PickMedia_All(t *testing.T) {
 	if sent != 2 {
 		t.Errorf("got %d sent media, want 2", sent)
 	}
-	if len(edits) == 0 || edits[len(edits)-1] != "Готово: 2 из 2" {
+	if len(edits) == 0 || edits[len(edits)-1] != "Sent 2 of 2." {
 		t.Errorf("expected final summary, got %v", edits)
 	}
 }
@@ -808,8 +808,8 @@ func TestHandler_ResetStats_Success(t *testing.T) {
 		},
 	})
 
-	if sentText != "Статистика обнулена." {
-		t.Errorf("got %q, want %q", sentText, "Статистика обнулена.")
+	if sentText != "Statistics reset." {
+		t.Errorf("got %q, want %q", sentText, "Statistics reset.")
 	}
 	if st.Success != 0 {
 		t.Errorf("stats not reset, got %d", st.Success)
@@ -871,7 +871,7 @@ func TestHandler_BanUserAndList(t *testing.T) {
 	if !bl.IsUserBanned(10) {
 		t.Fatal("expected user to be banned")
 	}
-	if len(sent) != 2 || sent[0] != "Пользователь заблокирован: 10." || !strings.Contains(sent[1], "10") {
+	if len(sent) != 2 || sent[0] != "User blocked: 10." || !strings.Contains(sent[1], "10") {
 		t.Errorf("messages = %v", sent)
 	}
 }

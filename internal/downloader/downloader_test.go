@@ -86,6 +86,38 @@ esac`)
 		t.Fatal(entries, err)
 	}
 }
+func TestReelSelection(t *testing.T) {
+	m := metadata{Duration: 109.4, Formats: []format{
+		{ID: "audio", VCodec: "none", ACodec: "mp4a.40.5", Approx: 895315},
+		{ID: "direct", Ext: "mp4", Width: 720, Height: 1280},
+		{ID: "dash", Ext: "mp4", Width: 720, Height: 1280, VCodec: "vp09.00", ACodec: "none", Approx: 7044936},
+	}}
+	if id, _ := m.choose(); id != "direct" {
+		t.Fatal(id)
+	}
+	m.Formats = append(m.Formats, format{ID: "avc", VCodec: "avc1", ACodec: "none", Width: 540, Height: 960})
+	if id, _ := m.choose(); id != "avc+audio" {
+		t.Fatal(id)
+	}
+	m.Formats[3].Filesize = maxSource + 1
+	m.Formats[1].Filesize = maxUpload + 1
+	if id, _ := m.choose(); id != "dash+audio" {
+		t.Fatal(id)
+	}
+}
+func TestEncodingMode(t *testing.T) {
+	p := properties{duration: 30, codec: "vp9", size: 4 << 20}
+	_, args, err := p.plan()
+	if err != nil || !strings.Contains(strings.Join(args, " "), "-crf 23") || strings.Contains(strings.Join(args, " "), "-b:v") || !strings.Contains(p.reason(), "vp9") {
+		t.Fatal(args, err)
+	}
+	p.size = maxUpload + 1
+	_, args, err = p.plan()
+	if err != nil || !strings.Contains(strings.Join(args, " "), "-b:v") {
+		t.Fatal(args, err)
+	}
+}
+
 func TestSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name string

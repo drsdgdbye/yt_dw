@@ -83,7 +83,7 @@ func (h *Handler) banCommand(ctx context.Context, b BotClient, m *models.Message
 	}
 	if name == "/banlist" {
 		if len(args) != 0 {
-			reply("Формат: /banlist.")
+			reply("Usage: /banlist")
 			return
 		}
 		h.sendBanList(ctx, b, m.Chat.ID)
@@ -91,21 +91,21 @@ func (h *Handler) banCommand(ctx context.Context, b BotClient, m *models.Message
 	}
 	user := name == "/banuser" || name == "/unbanuser"
 	block := name == "/banuser" || name == "/banchat"
-	target, label := "chat", "Чат"
+	target, label := "chat", "Chat"
 	if user {
-		target, label = "user", "Пользователь"
+		target, label = "user", "User"
 	}
 	if len(args) != 1 {
-		reply(fmt.Sprintf("Формат: %s <%s_id>.", name, target))
+		reply(fmt.Sprintf("Usage: %s <%s_id>", name, target))
 		return
 	}
 	id, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil || id == 0 || (user && id < 0) {
-		reply(fmt.Sprintf("Укажи числовой %s ID.", target))
+		reply(fmt.Sprintf("Enter a valid numeric %s ID.", target))
 		return
 	}
 	if user && block && h.isAdmin(id) {
-		reply("Нельзя заблокировать администратора.")
+		reply("You can't block an administrator.")
 		return
 	}
 	var wasBlocked bool
@@ -125,35 +125,35 @@ func (h *Handler) banCommand(ctx context.Context, b BotClient, m *models.Message
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "изменение списка блокировок", "command", name, "id", id, "error", err)
-		reply("Не удалось сохранить изменения. Список блокировок не изменён.")
+		reply("Couldn't save changes. The blocklist is unchanged.")
 		return
 	}
 	switch {
 	case block && wasBlocked:
-		reply(label + " уже заблокирован.")
+		reply(label + " is already blocked.")
 	case block:
-		reply(fmt.Sprintf("%s заблокирован: %d.", label, id))
+		reply(fmt.Sprintf("%s blocked: %d.", label, id))
 	case !wasBlocked:
-		reply(label + " не был заблокирован.")
+		reply(label + " wasn't blocked.")
 	default:
-		reply(fmt.Sprintf("%s разблокирован: %d.", label, id))
+		reply(fmt.Sprintf("%s unblocked: %d.", label, id))
 	}
 }
 
 func (h *Handler) sendBanList(ctx context.Context, b BotClient, chatID int64) {
 	users, chats := h.bans.Users(), h.bans.Chats()
 	if len(users) == 0 && len(chats) == 0 {
-		SendMessage(ctx, b, chatID, "Список блокировок пуст.")
+		SendMessage(ctx, b, chatID, "The blocklist is empty.")
 		return
 	}
 	var text strings.Builder
 	for _, section := range []struct {
 		title string
 		ids   []int64
-	}{{"Заблокированные пользователи:", users}, {"\nЗаблокированные чаты:", chats}} {
+	}{{"Blocked users:", users}, {"\nBlocked chats:", chats}} {
 		fmt.Fprintln(&text, section.title)
 		if len(section.ids) == 0 {
-			text.WriteString("нет\n")
+			text.WriteString("None\n")
 		}
 		for _, id := range section.ids {
 			fmt.Fprintln(&text, id)

@@ -89,17 +89,22 @@ func (m metadata) choose() (string, string) {
 			}
 			switch {
 			case size > maxUpload:
-				r = 6
-			case size <= 0:
+				r = 7
+			case v.VCodec == "" && v.Ext == "mp4" && a.ID == "":
+				// Instagram часто не указывает кодеки готового MP4. Проверим через ffprobe.
 				r = 4
+			case v.VCodec == "":
+				r = 5
 			case !h264(v.VCodec):
+				r = 6
+			case a.ACodec != "" && !aac(a.ACodec) && a.ACodec != "none":
 				r = 3
-			case !aac(a.ACodec) && a.ACodec != "none":
+			case size <= 0 || a.ACodec == "":
 				r = 2
 			case v.Ext != "mp4" || a.ID != "":
 				r = 1
 			}
-			if r >= 3 && q > 720 {
+			if r >= 6 && q > 720 {
 				q = -q
 			}
 			if r < rank || r == rank && q >= quality {

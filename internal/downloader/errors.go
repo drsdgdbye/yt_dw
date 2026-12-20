@@ -26,7 +26,7 @@ func retryAfter(text string) time.Duration {
 	return 0
 }
 func limited(stage string, wait time.Duration) error {
-	return &ScriptError{Stage: stage, Code: "rate_limit", Reason: fmt.Sprintf("Источник ограничил запросы. Попробуй через %s.", wait.Round(time.Second))}
+	return &ScriptError{Stage: stage, Code: "rate_limit", Reason: fmt.Sprintf("The site is limiting requests. Try again in %s.", wait.Round(time.Second))}
 }
 
 func classify(stage, text string) string {
@@ -64,15 +64,48 @@ func Description(code string) string {
 		return s
 	}
 	if strings.HasSuffix(code, "_timeout") {
-		return "Превышено время ожидания. Попробуй позже."
+		return "The request timed out. Please try again later."
 	}
-	return "Неизвестная ошибка обработки"
+	return "Unknown processing error."
 }
 
 var messages = map[string]string{
-	"cookies_read_error": "Не удалось подготовить авторизацию", "cookies_expired": "Сессия истекла", "cookies_invalid": "Сессия отклонена", "challenge_required": "Источник требует подтверждения входа",
-	"send_album_error":     "Ошибка отправки альбома в Telegram",
-	"photo_download_error": "Не удалось скачать фотографию",
-	"invalid_url":          "Некорректная ссылка", "blocked_host": "Недоступный адрес", "unsupported_url": "Источник не поддерживается", "private_media": "Публикация закрыта или недоступна", "auth_required": "Требуется авторизация", "video_unavailable": "Видео недоступно", "geo_restricted": "Региональное ограничение", "rate_limit": "Источник ограничил запросы. Попробуй позже.", "busy": "Все загрузчики заняты. Попробуй немного позже.",
-	"metadata_error": "Не удалось получить информацию о видео", "media_list_error": "Не удалось получить список медиа", "no_formats": "Нет доступных форматов", "download_error": "Не удалось скачать медиа", "incomplete_download": "Загрузка не завершена", "network_error": "Ошибка сети", "size_limit": "Не удалось сжать видео до 50 МБ", "source_size_limit": "Исходник превышает 200 МБ", "quality_too_low": "Видео слишком длинное для отправки с приемлемым качеством", "probe_error": "Не удалось определить формат файла", "invalid_output": "Некорректный медиафайл", "transcode_error": "Не удалось преобразовать видео в MP4", "remux_error": "Ошибка перепаковки контейнера", "send_error": "Ошибка отправки в Telegram", "telegram_rate_limit": "Telegram ограничил запросы", "telegram_forbidden": "Нет разрешения на отправку", "open_error": "Не удалось открыть файл", "save_dir_error": "Не удалось создать каталог", "disk_full": "Недостаточно места", "missing_yt_dlp": "Отсутствует yt-dlp", "missing_ffprobe": "Отсутствует ffprobe", "missing_ffmpeg": "Отсутствует ffmpeg", "missing_curl": "Отсутствует curl",
+	"cookies_read_error":   "Couldn't load the sign-in session.",
+	"cookies_expired":      "The session has expired.",
+	"cookies_invalid":      "The site rejected the session.",
+	"challenge_required":   "The site requires sign-in verification.",
+	"send_album_error":     "Couldn't send the album to Telegram.",
+	"photo_download_error": "Couldn't download the photo.",
+	"invalid_url":          "Invalid link.",
+	"blocked_host":         "This address is blocked.",
+	"unsupported_url":      "This site isn't supported.",
+	"private_media":        "This post is private or unavailable.",
+	"auth_required":        "Sign-in required.",
+	"video_unavailable":    "This video is unavailable.",
+	"geo_restricted":       "This content is unavailable in the server's region.",
+	"rate_limit":           "The site is limiting requests. Please try again later.",
+	"busy":                 "All download slots are busy. Please try again later.",
+	"metadata_error":       "Couldn't fetch video details.",
+	"media_list_error":     "Couldn't list the media in this post.",
+	"no_formats":           "No formats are available.",
+	"download_error":       "Couldn't download the media.",
+	"incomplete_download":  "The download didn't finish.",
+	"network_error":        "Network error.",
+	"size_limit":           "Couldn't compress the video to fit the 50 MiB limit.",
+	"source_size_limit":    "The source file exceeds 200 MiB.",
+	"quality_too_low":      "The video is too long to send at an acceptable quality.",
+	"probe_error":          "Couldn't identify the file format.",
+	"invalid_output":       "Invalid media file.",
+	"transcode_error":      "Couldn't convert the video to MP4.",
+	"remux_error":          "Couldn't repackage the video as MP4.",
+	"send_error":           "Couldn't send the media to Telegram.",
+	"telegram_rate_limit":  "Telegram is limiting requests.",
+	"telegram_forbidden":   "The bot doesn't have permission to send messages here.",
+	"open_error":           "Couldn't open the file.",
+	"save_dir_error":       "Couldn't create the download folder.",
+	"disk_full":            "Not enough disk space.",
+	"missing_yt_dlp":       "yt-dlp is missing.",
+	"missing_ffprobe":      "ffprobe is missing.",
+	"missing_ffmpeg":       "ffmpeg is missing.",
+	"missing_curl":         "curl is missing.",
 }

@@ -29,7 +29,7 @@ func uploadCode(err error, fallback string) string {
 
 func (h *Handler) sendSelection(ctx context.Context, b BotClient, msg int, e stats.Event, ids []int) {
 	if len(ids) == 1 {
-		ClearKeyboard(ctx, b, e.ChatID, msg, "Скачиваю...")
+		ClearKeyboard(ctx, b, e.ChatID, msg, "Downloading...")
 		h.sendItem(ctx, b, e.ChatID, msg, e.URL, ids[0], e)
 		return
 	}
@@ -37,10 +37,10 @@ func (h *Handler) sendSelection(ctx context.Context, b BotClient, msg int, e sta
 	case h.albums <- struct{}{}:
 		defer func() { <-h.albums }()
 	default:
-		EditMessage(ctx, b, e.ChatID, msg, "Загрузчики заняты. Отправь ссылку позже.")
+		EditMessage(ctx, b, e.ChatID, msg, "All download slots are busy. Please send the link again later.")
 		return
 	}
-	ClearKeyboard(ctx, b, e.ChatID, msg, "Скачиваю альбом...")
+	ClearKeyboard(ctx, b, e.ChatID, msg, "Downloading album...")
 	total := len(ids)
 	var failed []string
 	for len(ids) > 0 && ctx.Err() == nil {
@@ -52,21 +52,22 @@ func (h *Handler) sendSelection(ctx context.Context, b BotClient, msg int, e sta
 		failed = append(failed, bad...)
 		ids = ids[n:]
 		if pause != "" {
-			EditMessage(ctx, b, e.ChatID, msg, fmt.Sprintf("Отправлено: %d из %d. %s", total-len(ids)-len(failed), total, pause))
+			EditMessage(ctx, b, e.ChatID, msg, fmt.Sprintf("Sent %d of %d. %s", total-len(ids)-len(failed), total, pause))
 			return
 		}
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	text := fmt.Sprintf("Готово: %d из %d", total-len(failed), total)
+	text := fmt.Sprintf("Sent %d of %d.", total-len(failed), total)
 	if len(failed) > 0 {
-		text += "\nНе удалось отправить: " + strings.Join(failed, ", ")
+		text += "\nCouldn't send: " + strings.Join(failed, ", ")
 	}
 	EditMessage(ctx, b, e.ChatID, msg, text)
 }
 
 type attachment struct {
+	reason     string
 	index      int
 	name, kind string
 	file       io.ReadCloser
@@ -99,7 +100,7 @@ func (h *Handler) openItem(ctx context.Context, e stats.Event, index int) (attac
 		h.failed(e, "storage", "open_error")
 		return attachment{}, ""
 	}
-	return attachment{index, fmt.Sprintf("media%d%s", index, filepath.Ext(r.Name)), r.Processing, f}, ""
+	return attachment{r.Reason, index, fmt.Sprintf("media%d%s", index, filepath.Ext(r.Name)), r.Processing, f}, ""
 }
 func (h *Handler) sendBatch(ctx context.Context, b BotClient, msg int, e stats.Event, ids []int, offset, total int) ([]string, string) {
 	var pause string
@@ -109,7 +110,7 @@ func (h *Handler) sendBatch(ctx context.Context, b BotClient, msg int, e stats.E
 		if ctx.Err() != nil {
 			return failed, ""
 		}
-		EditMessage(ctx, b, e.ChatID, msg, fmt.Sprintf("Скачиваю %d из %d...", offset+i+1, total))
+		EditMessage(ctx, b, e.ChatID, msg, fmt.Sprintf("Downloading item %d of %d...", offset+i+1, total))
 		a, reason := h.openItem(ctx, e, id)
 		if reason != "" {
 			pause = reason
@@ -128,7 +129,7 @@ func (h *Handler) sendBatch(ctx context.Context, b BotClient, msg int, e stats.E
 	if len(files) == 0 {
 		return failed, pause
 	}
-	EditMessage(ctx, b, e.ChatID, msg, "Отправляю альбом...")
+	EditMessage(ctx, b, e.ChatID, msg, "Sending album...")
 	err := uploadBatch(ctx, b, e.ChatID, files)
 	if err != nil {
 		slog.ErrorContext(ctx, "Отправка альбома", "error", err, "chatID", e.ChatID)
@@ -140,6 +141,7 @@ func (h *Handler) sendBatch(ctx context.Context, b BotClient, msg int, e stats.E
 			continue
 		}
 		e.Processing = a.kind
+		e.Reason = a.reason
 		h.stats.Record(e)
 	}
 	return failed, pause

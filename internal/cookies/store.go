@@ -79,7 +79,7 @@ func (s *Store) refresh(src string) (jar, status) {
 	return j, st
 }
 
-var labels = map[string]string{"anonymous": "Анонимный доступ", "present": "Сессия есть, не проверена", "invalid": "Сессия отклонена", "expired": "Срок сессии истёк", "expiring": "Сессия истекает в течение 7 дней", "challenge_required": "Требуется подтверждение входа", "cookies_read_error": "Ошибка чтения cookies", "cookies_save_error": "Ошибка сохранения cookies"}
+var labels = map[string]string{"anonymous": "Anonymous access", "present": "Session present, not verified", "invalid": "Session rejected", "expired": "Session expired", "expiring": "Session expires within 7 days", "challenge_required": "Sign-in verification required", "cookies_read_error": "Couldn't read cookies", "cookies_save_error": "Couldn't save cookies"}
 
 func (s *Store) alert(src, msg string) {
 	select {
@@ -95,16 +95,16 @@ func (s *Store) update(src string, st status) {
 	}
 	if old.Problem != st.Problem {
 		if st.Problem == "" {
-			s.alert(src, "Рабочий файл cookies снова читается")
+			s.alert(src, "The working cookie file is readable again.")
 		} else {
 			s.alert(src, labels[st.Problem])
 		}
 	}
 	if old.Attempts == 0 && st.Attempts > 0 {
-		s.alert(src, "Ограничение запросов до "+stamp(st.Until)+" UTC")
+		s.alert(src, "Requests paused until "+stamp(st.Until)+" UTC due to rate limiting.")
 	}
 	if old.Attempts > 0 && st.Attempts == 0 {
-		s.alert(src, "Источник снова отвечает")
+		s.alert(src, "The site is responding again.")
 	}
 	s.state[src] = st
 	if old.Auth == st.Auth && old.Problem == st.Problem && old.Updated.Equal(st.Updated) && old.Success.Equal(st.Success) && old.Attempts == st.Attempts && old.SaveErrors == st.SaveErrors {
@@ -257,12 +257,12 @@ func (s *Store) Report() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var b strings.Builder
-	b.WriteString("\n## Авторизация источников (UTC)\n\n| Источник | Состояние | Срок | Файл обновлён | Автообновления | Ошибки записи |\n|---|---|---|---|---:|---:|\n")
+	b.WriteString("\n## Source authentication (UTC)\n\n| Source | Status | Expires | File updated | Automatic updates | Save errors |\n|---|---|---|---|---:|---:|\n")
 	for _, src := range sources {
 		st := s.state[src]
 		fmt.Fprintf(&b, "| %s | %s %s | %s | %s | %d | %d |\n", src, labels[st.Auth], labels[st.Problem], stamp(st.Expires), stamp(st.Updated), st.Updates, st.SaveErrors)
 	}
-	b.WriteString("\n## Ограничения источников (UTC)\n\n| Источник | Пауза до | Ограничений за сутки | Последнее ограничение | Последний успешный запрос |\n|---|---|---:|---|---|\n")
+	b.WriteString("\n## Rate limits by source (UTC)\n\n| Source | Paused until | Rate limits in the last 24 hours | Last rate limit | Last successful request |\n|---|---|---:|---|---|\n")
 	for _, src := range sources {
 		st := s.state[src]
 		var last time.Time

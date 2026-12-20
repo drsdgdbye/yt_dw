@@ -76,14 +76,14 @@ func TestBanCommands(t *testing.T) {
 		want string
 	}{
 		{"deny", "/banuser 10", 11, "Access denied."},
-		{"missing user", "/banuser", 42, "Формат: /banuser <user_id>."},
-		{"invalid user", "/banuser -1", 42, "Укажи числовой user ID."},
-		{"overflow", "/banuser 999999999999999999999", 42, "Укажи числовой user ID."},
-		{"protect admin", "/banuser 42", 42, "Нельзя заблокировать администратора."},
-		{"mention", "/banuser@yt_bot 10", 42, "Пользователь заблокирован: 10."},
-		{"chat", "/banchat -100123", 42, "Чат заблокирован: -100123."},
-		{"zero chat", "/banchat 0", 42, "Укажи числовой chat ID."},
-		{"empty list", "/banlist", 42, "Список блокировок пуст."},
+		{"missing user", "/banuser", 42, "Usage: /banuser <user_id>"},
+		{"invalid user", "/banuser -1", 42, "Enter a valid numeric user ID."},
+		{"overflow", "/banuser 999999999999999999999", 42, "Enter a valid numeric user ID."},
+		{"protect admin", "/banuser 42", 42, "You can't block an administrator."},
+		{"mention", "/banuser@yt_bot 10", 42, "User blocked: 10."},
+		{"chat", "/banchat -100123", 42, "Chat blocked: -100123."},
+		{"zero chat", "/banchat 0", 42, "Enter a valid numeric chat ID."},
+		{"empty list", "/banlist", 42, "The blocklist is empty."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

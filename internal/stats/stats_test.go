@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestProcessingBreakdown(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "stats.json"))
+	e := Event{Incident: Incident{Domain: "instagram.com"}, Processing: "video_transcode", Reason: "Video codec: vp9 → H.264"}
+	s.Record(e)
+	e.Code = "send_error"
+	s.Record(e)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	_, b := s.Report()
+	if !strings.Contains(b.String(), "| instagram.com | 0 | 0 | 0 | 1 | 0 |") || !strings.Contains(b.String(), "| Video codec: vp9 → H.264 | 1 |") {
+		t.Fatal(b)
+	}
+}
 func TestReportAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "statistics.json")
 	s := New(path)
@@ -41,7 +58,7 @@ func TestReportAndPersistence(t *testing.T) {
 	if !strings.Contains(c, "500") || strings.Contains(b.String(), "secret") {
 		t.Fatal(c)
 	}
-	for _, want := range []string{"user250", "site250.com", `a\|b c`, "Публикация закрыта", "https://instagram.com/p/ABC/"} {
+	for _, want := range []string{"user250", "site250.com", `a\|b c`, "This post is private", "https://instagram.com/p/ABC/"} {
 		if !strings.Contains(b.String(), want) {
 			t.Error(want)
 		}

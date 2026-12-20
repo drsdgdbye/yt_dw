@@ -39,6 +39,7 @@ type Chat struct {
 	Type  string `json:"type"`
 }
 type Domain struct {
+	Processing map[string]int `json:"processing,omitempty"`
 	Counts
 	Errors map[string]int `json:"errors"`
 }
@@ -53,11 +54,12 @@ type Incident struct {
 }
 type Event struct {
 	Incident
-	Username, Title, ChatType, Processing string
+	Username, Title, ChatType, Processing, Reason string
 }
 type snapshot struct {
-	Started time.Time `json:"started_at"`
-	Starts  int       `json:"start_commands"`
+	Reasons map[string]int `json:"video_reasons,omitempty"`
+	Started time.Time      `json:"started_at"`
+	Starts  int            `json:"start_commands"`
 	Counts
 	Users      map[int64]User    `json:"users"`
 	Chats      map[int64]Chat    `json:"chats"`
@@ -156,11 +158,22 @@ func (s *Stats) Record(e Event) {
 				d.Errors = map[string]int{}
 			}
 			d.Errors[e.Code]++
+		} else if e.Processing != "photo" {
+			if d.Processing == nil {
+				d.Processing = map[string]int{}
+			}
+			d.Processing[e.Processing]++
 		}
 		s.Domains[e.Domain] = d
 	}
 	if !bad {
 		s.Processing[e.Processing]++
+		if e.Reason != "" {
+			if s.Reasons == nil {
+				s.Reasons = map[string]int{}
+			}
+			s.Reasons[e.Reason]++
+		}
 		return
 	}
 	s.ErrorStats[e.Code]++
