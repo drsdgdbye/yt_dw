@@ -42,8 +42,7 @@ Release images are tagged with the version and the full commit SHA.
 
 ## Dev build
 
-Dev image bakes in secrets from `application.dev.yaml` and cookies from
-`script/cookies.txt` (both gitignored, so never shipped to prod).
+Dev image bakes in `application.dev.yaml`. Cookies are runtime files in both profiles.
 
 ```bash
 docker build --build-arg PROFILE=dev -t yt_dw:dev .
@@ -55,7 +54,7 @@ docker run -d \
 
 Prod build (default, `--build-arg PROFILE=prod` or no flag) keeps the current
 behavior: empty `application.yaml`, secrets via env, cookies from the mounted
-`/var/tmp/yt_dw/cookies.txt`.
+`/var/tmp/yt_dw/cookies/` directory.
 
 ## Configuration
 
@@ -66,17 +65,24 @@ Required (one of two):
 
 Optional:
 
-- `script/cookies.txt` — 18+ / authenticated content (permissions 600).
-  In the container it is mounted from the server and copied per job:
-  place the file on the VDS at `/var/tmp/yt_dw/cookies.txt`
-  (e.g. `scp script/cookies.txt user@host:/var/tmp/yt_dw/cookies.txt`).
+- Put Netscape cookie files `instagram.txt` and `youtube.txt` in
+  `/var/tmp/yt_dw/cookies/` (directory 0700, files 0600). All bot users share
+  the account of the matching service, including access to private posts.
+  The old combined `cookies.txt` is ignored. Replace individual files atomically
+  to renew a revoked session. Successful yt-dlp calls merge cookie changes;
+  the bot does not log in or guarantee session renewal. `/stats` shows local
+  expiry and source limits. A public download does not prove a valid login.
+  Source status persists in `cookies/status.json` independently of `/resetstats`.
+  Admins receive status changes; expiry checks run hourly without network calls.
+  On rate limits the bot uses Retry-After when exposed by yt-dlp, otherwise
+  waits 1, 5, 15, then 30 minutes per service. Other sites run anonymously.
 - script env vars: `RETRIES`, `FRAG_RETRIES`, `SOCKET_TIMEOUT`, `CONCURRENT_FRAG`.
 - `log.level` / `log.format` in `application.yaml`
 
 ## Storage
 
 Volume `/var/tmp/yt_dw` — persistent files (`statistics.json`, `bans.json`,
-`cookies.txt`) and a separate `media/` directory for downloads.
+`cookies/`) and a separate `media/` directory for downloads.
 
 `statistics.json` starts fresh in v1.1.0. Legacy `stats.json` is ignored.
 Auto-saved every 30s and on shutdown; `/resetstats` resets all counters.

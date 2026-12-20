@@ -135,3 +135,17 @@ func TestPickerOwnership(t *testing.T) {
 		t.Fatal("независимый выбор потерян")
 	}
 }
+func TestAlbumStopsAtRateLimit(t *testing.T) {
+	calls := 0
+	h := newTestHandler(t, &mockDownloader{downloadItemFn: func(context.Context, string, int, func(string)) (string, error) {
+		calls++
+		if calls == 1 {
+			return "one.jpg", nil
+		}
+		return "", &downloader.ScriptError{Code: "rate_limit", Reason: "пауза"}
+	}}, &mockFileStore{})
+	h.sendSelection(t.Context(), &mockBot{}, 1, newEvent(models.Chat{ID: 1}, nil, "https://instagram.com/p/a/"), allIndices(15))
+	if calls != 2 || h.stats.Success != 1 || h.stats.Failed != 1 {
+		t.Fatal(calls, h.stats.Success, h.stats.Failed)
+	}
+}

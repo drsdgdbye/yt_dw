@@ -3,3 +3,5 @@
 .idea/
 *.md
 coverage.out
+**/cookies.txt
+**/cookies/*.txt

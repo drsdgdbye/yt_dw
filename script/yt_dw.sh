@@ -9,9 +9,8 @@ args=(--ignore-config --no-cache-dir --no-warnings --quiet --proxy "$MEDIA_PROXY
 if [[ -x "$HOME/.deno/bin/deno" ]]; then
     args+=(--js-runtimes "deno:$HOME/.deno/bin/deno")
 fi
-# yt-dlp перезаписывает cookies при выходе. Каждый запуск работает с копией.
-if [[ -s /app/script/cookies.txt ]]; then
-    [[ -f cookies.txt ]] || cp /app/script/cookies.txt cookies.txt
+# Go готовит копию только для текущего источника.
+if [[ -s cookies.txt && $mode != --photo ]]; then
     args+=(--cookies cookies.txt)
 fi
 if (( item > 0 )); then

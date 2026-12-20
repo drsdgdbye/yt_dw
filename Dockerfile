@@ -21,8 +21,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 RUN mkdir -p /out/rt/script && \
     cp script/yt_dw.sh /out/rt/script/yt_dw.sh && \
     if [ "${PROFILE}" = "dev" ]; then \
-        cp application.dev.yaml /out/rt/application.yaml && \
-        cp script/cookies.txt /out/rt/script/cookies.txt; \
+        cp application.dev.yaml /out/rt/application.yaml; \
     else \
         cp application.yaml /out/rt/application.yaml; \
     fi

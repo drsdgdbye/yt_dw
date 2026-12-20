@@ -11,6 +11,7 @@ import (
 
 	"yt_dw/config"
 	"yt_dw/internal/bans"
+	"yt_dw/internal/cookies"
 	"yt_dw/internal/downloader"
 	"yt_dw/internal/filestore"
 	"yt_dw/internal/logger"
@@ -36,6 +37,11 @@ func main() {
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 
 	dw := downloader.New("script/yt_dw.sh", mediaDir)
+	sessions, err := cookies.New("/var/tmp/yt_dw/cookies")
+	if err != nil {
+		log.Fatal(err)
+	}
+	dw.Cookies = sessions
 	fs := filestore.New(mediaDir)
 	if err := dw.CleanStale(); err != nil {
 		log.Fatal(err)
@@ -49,6 +55,7 @@ func main() {
 		log.Fatalf("load bans error: %v", err)
 	}
 	h := telegram.NewHandler(dw, fs, st, bl, cfg.Telegram.AdminIDs)
+	h.SourceReport = sessions.Report
 
 	opts := []bot.Option{
 		// Start дождётся завершения обработчиков перед финальной записью статистики.
@@ -91,6 +98,15 @@ func main() {
 		log.Fatalf("get bot info: %v", err)
 	}
 	h.RegisterBanCommands(b, me.Username)
+	go sessions.Watch(ctx, func(msg string) {
+		for _, id := range cfg.Telegram.AdminIDs {
+			if id > 0 {
+				notify, stop := context.WithTimeout(ctx, 10*time.Second)
+				telegram.SendMessage(notify, b, id, msg)
+				stop()
+			}
+		}
+	})
 	done := make(chan struct{})
 	go func() { st.StartPeriodicSave(ctx, 30*time.Second); close(done) }()
 	b.Start(ctx)

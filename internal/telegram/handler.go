@@ -25,13 +25,14 @@ import (
 
 // Handler — основной обработчик команд и сообщений бота.
 type Handler struct {
-	choices    *selections
-	albums     chan struct{}
-	downloader downloader.Downloader
-	store      filestore.FileStore
-	stats      *stats.Stats
-	bans       *bans.BanList
-	adminIDs   []int64
+	SourceReport func() string
+	choices      *selections
+	albums       chan struct{}
+	downloader   downloader.Downloader
+	store        filestore.FileStore
+	stats        *stats.Stats
+	bans         *bans.BanList
+	adminIDs     []int64
 }
 
 // NewHandler создаёт Handler с переданными зависимостями.
@@ -233,6 +234,9 @@ func (h *Handler) Stats(ctx context.Context, b BotClient, update *models.Update)
 		return
 	}
 	caption, report := h.stats.Report()
+	if h.SourceReport != nil {
+		report.WriteString(h.SourceReport())
+	}
 	if report.Len() > 50<<20 {
 		SendMessage(ctx, b, update.Message.Chat.ID, "Отчёт превышает лимит Telegram.")
 		return

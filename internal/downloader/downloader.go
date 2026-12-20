@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"yt_dw/internal/cookies"
 )
 
 type Media struct {
@@ -40,12 +42,13 @@ func failure(stage, code string, err error) error {
 }
 
 type BashDownloader struct {
+	Cookies                 *cookies.Store
 	script, root            string
 	jobs, downloads, encode chan struct{}
 }
 
 func New(script, root string) *BashDownloader {
-	return &BashDownloader{script, root, make(chan struct{}, 4), make(chan struct{}, 2), make(chan struct{}, 1)}
+	return &BashDownloader{nil, script, root, make(chan struct{}, 4), make(chan struct{}, 2), make(chan struct{}, 1)}
 }
 
 // В production каталог принадлежит одному экземпляру бота.
@@ -127,6 +130,18 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (j job) run(parent context.Context, stage string, timeout time.Duration, name string, args ...string) (string, error) {
+	var session *cookies.Session
+	if name == "bash" && len(args) >= 4 && args[1] != "--photo" && j.d != nil && j.d.Cookies != nil {
+		var wait time.Duration
+		var err error
+		session, wait, err = j.d.Cookies.Begin(args[2], j.dir)
+		if err != nil {
+			return "", failure("storage", "cookies_read_error", err)
+		}
+		if wait > 0 {
+			return "", limited(stage, wait)
+		}
+	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -190,10 +205,18 @@ func (j job) run(parent context.Context, stage string, timeout time.Duration, na
 		if name == "nice" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 127 {
 			code = "missing_ffmpeg"
 		}
+		if ctx.Err() == nil {
+			if wait := session.Finish(code, retryAfter(diag.String())); code == "rate_limit" && wait > 0 {
+				return "", limited(stage, wait)
+			}
+		}
 		return "", failure(stage, code, err)
 	}
 	if out.Len() == out.limit {
 		return "", failure(stage, "invalid_output", nil)
+	}
+	if ctx.Err() == nil {
+		session.Finish("", 0)
 	}
 	return strings.TrimSpace(out.String()), nil
 }

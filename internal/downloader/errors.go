@@ -1,10 +1,38 @@
 package downloader
 
-import "strings"
+import (
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var retryHeader = regexp.MustCompile(`(?im)\bretry-after:\s*([^\r\n]+)`)
+
+func retryAfter(text string) time.Duration {
+	m := retryHeader.FindStringSubmatch(text)
+	if len(m) < 2 {
+		return 0
+	}
+	v := strings.TrimSpace(m[1])
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return time.Until(t)
+	}
+	return 0
+}
+func limited(stage string, wait time.Duration) error {
+	return &ScriptError{Stage: stage, Code: "rate_limit", Reason: fmt.Sprintf("Источник ограничил запросы. Попробуй через %s.", wait.Round(time.Second))}
+}
 
 func classify(stage, text string) string {
 	text = strings.ToLower(text)
 	for _, p := range [][2]string{
+		{"http error 429", "rate_limit"}, {"http 429", "rate_limit"}, {"challenge_required", "challenge_required"}, {"checkpoint_required", "challenge_required"}, {"cookies have expired", "cookies_expired"}, {"invalid session", "cookies_invalid"},
 		{"command not found: yt-dlp", "missing_yt_dlp"},
 		{"yt-dlp: not found", "missing_yt_dlp"},
 		{"curl: not found", "missing_curl"},
@@ -42,6 +70,7 @@ func Description(code string) string {
 }
 
 var messages = map[string]string{
+	"cookies_read_error": "Не удалось подготовить авторизацию", "cookies_expired": "Сессия истекла", "cookies_invalid": "Сессия отклонена", "challenge_required": "Источник требует подтверждения входа",
 	"send_album_error":     "Ошибка отправки альбома в Telegram",
 	"photo_download_error": "Не удалось скачать фотографию",
 	"invalid_url":          "Некорректная ссылка", "blocked_host": "Недоступный адрес", "unsupported_url": "Источник не поддерживается", "private_media": "Публикация закрыта или недоступна", "auth_required": "Требуется авторизация", "video_unavailable": "Видео недоступно", "geo_restricted": "Региональное ограничение", "rate_limit": "Источник ограничил запросы. Попробуй позже.", "busy": "Все загрузчики заняты. Попробуй немного позже.",
