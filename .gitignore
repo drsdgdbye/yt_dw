@@ -1,6 +1,9 @@
 # IDE
 .idea/
 
+# CodeGraph local index
+/.codegraph/
+
 # Tests
 coverage.out
 
