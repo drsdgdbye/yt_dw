@@ -1,5 +1,5 @@
-# Начальный runtime — проверенный релиз v1.4.0. Обновление: .github/workflows/runtime.yaml.
-ARG RUNTIME=ghcr.io/drsdgdbye/yt_dw@sha256:a26392ce6045eef7f5c1aa1bb04cecd9633499af5aa7f49fe1fe1822e879221d
+# Обновление: .github/workflows/runtime.yaml, проверка подписи — в README.
+ARG RUNTIME=ghcr.io/drsdgdbye/yt_dw-runtime@sha256:9fdd9267e66d733ccdcbbf1e089a3d330e087dc955105758392599872c7fe330
 FROM golang:1.26 AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
