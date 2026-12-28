@@ -15,11 +15,11 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 - Перед завершением: `gofmt -l .`, `go vet ./...`, `go build ./...`, `go test -race ./...` (всё проходит на go1.26).
 - `gofmt -l .` уже выдаёт `config/config.go` — это давний долг. Форматировать только файлы своих изменений.
 - Один тест: `go test ./internal/telegram -run TestHandler_Link -v`.
-- Запуск `go run .` — только из корня репозитория: `application.yaml`, `script/yt_dw.sh` и `/var/tmp/yt_dw` захардкожены относительно CWD. Без `application.yaml` будет `log.Fatalf` (даже если все секреты в env).
+- Запуск `go run .` — из корня репозитория: `application.yaml` и `script/yt_dw.sh` читаются относительно CWD. Нужна запись в `/var/lib/yt_dw` и `/var/tmp/yt_dw/media`.
 
 ## Устройство
 
-- `main.go` связывает downloader, filestore, stats, bans и Telegram. Для каждого задания есть `media/job-<номер>/`, после отправки вызывается `Result.Cleanup`. `statistics.json`, `bans.json` и cookies остаются в `/var/tmp/yt_dw`. Старый `stats.json` игнорируется. `/stats` — Markdown в личном чате администратора, до 200 последних ошибок и полные агрегаты.
+- `main.go` связывает downloader, filestore, stats, bans и Telegram. Временные задания — `/var/tmp/yt_dw/media/job-<номер>/` внутри контейнера, после отправки вызывается `Result.Cleanup`. Постоянные файлы (`statistics.json`, `bans.json`, cookies) размещай относительно `dataDir` (`/var/lib/yt_dw`); не удаляй этот каталог при очистке. Старый `stats.json` игнорируется. `/stats` — Markdown в личном чате администратора, до 200 последних ошибок и полные агрегаты.
 - Пакеты по домену: `internal/bans` (постоянные списки заблокированных пользователей/чатов), `internal/downloader` (запуск скрипта), `internal/filestore`, `internal/stats` (JSON, автосейв раз в 30 с и по ctx; username и домены по юзерам для `/stats`; «Обработано» = успешно + неуспешно, каждый элемент карусели — отдельная обработка), `internal/telegram` (handler/client/messages), `internal/validator`, `internal/logger`.
 - `telegram.BotClient` — интерфейс для ручных моков (`mock_test.go`); `downloader.Downloader` и `filestore.FileStore` — интерфейсы, которые потребляет `telegram`.
 
@@ -39,7 +39,7 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 ## Docker и CI
 
-- `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml`; prod берёт секреты из env. Общие для пользователей cookies — `/var/tmp/yt_dw/cookies/{instagram,youtube}.txt` в томе данных. `internal/cookies` готовит рабочую копию, объединяет изменения и хранит диагностику в `status.json`. Не логировать значения cookies.
+- `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml`; prod берёт секреты из env. Общие для пользователей cookies — `/var/lib/yt_dw/cookies/{instagram,youtube}.txt` в едином томе данных. `internal/cookies` готовит рабочую копию, объединяет изменения и хранит диагностику в `status.json`. Не логировать значения cookies.
 - Образ берёт ffmpeg и ffprobe из Debian, yt-dlp и deno — latest.
 - `.github/workflows/ci-cd.yaml`: push/PR в `main` запускает тесты; только тег `vX.Y.Z` на коммите из `main` запускает сборку образа и SSH-деплой по digest. Линтера, vet и `-race` в CI нет — гонять локально.
 - И Git-тег, и заголовок GitHub Release должны состоять только из версии `vX.Y.Z` (major.minor.patch, например `v1.3.2`). Описание изменений пиши только в тексте релиза. Уже опубликованные теги и заголовки не переименовывай.

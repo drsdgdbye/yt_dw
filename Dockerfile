@@ -63,11 +63,11 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # -------------------------
-# Temporary storage
+# Storage
 # -------------------------
-RUN mkdir -p /var/tmp/yt_dw
+RUN install -d -m 0700 /var/lib/yt_dw /var/tmp/yt_dw/media
 
-VOLUME ["/var/tmp/yt_dw"]
+VOLUME ["/var/lib/yt_dw"]
 
 # -------------------------
 # Application

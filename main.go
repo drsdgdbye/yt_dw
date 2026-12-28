@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -27,7 +28,8 @@ func main() {
 	const (
 		pollTimeout       = 120 * time.Second
 		httpClientTimeout = 130 * time.Second
-		mediaDir          = "/var/tmp/yt_dw/media/"
+		dataDir           = "/var/lib/yt_dw"
+		mediaDir          = "/var/tmp/yt_dw/media"
 	)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -37,7 +39,7 @@ func main() {
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 
 	dw := downloader.New("script/yt_dw.sh", mediaDir)
-	sessions, err := cookies.New("/var/tmp/yt_dw/cookies")
+	sessions, err := cookies.New(filepath.Join(dataDir, "cookies"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -46,11 +48,11 @@ func main() {
 	if err := dw.CleanStale(); err != nil {
 		log.Fatal(err)
 	}
-	st := stats.New("/var/tmp/yt_dw/statistics.json")
+	st := stats.New(filepath.Join(dataDir, "statistics.json"))
 	if err := st.Load(); err != nil {
 		log.Fatalf("load statistics: %v", err)
 	}
-	bl, err := bans.New("/var/tmp/yt_dw/bans.json")
+	bl, err := bans.New(filepath.Join(dataDir, "bans.json"))
 	if err != nil {
 		log.Fatalf("load bans error: %v", err)
 	}

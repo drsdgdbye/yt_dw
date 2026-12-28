@@ -29,13 +29,14 @@ of up to ten. If only one item is available, it is sent individually.
 ## Quick start (Docker, ghcr.io)
 
 ```bash
+sudo install -d -m 0700 /var/lib/yt_dw
 docker run -d \
   --name yt_dw \
   --restart unless-stopped \
-  -v /var/tmp/yt_dw:/var/tmp/yt_dw \
+  --mount type=bind,src=/var/lib/yt_dw,dst=/var/lib/yt_dw \
   -e TELEGRAM_TOKEN="<token>" \
   -e TELEGRAM_ADMIN_IDS="<admin_id_1>,<admin_id_2>" \
-  ghcr.io/drsdgdbye/yt_dw:v0.1.0
+  ghcr.io/drsdgdbye/yt_dw:v1.3.3
 ```
 
 Release images are tagged with the version and the full commit SHA.
@@ -46,15 +47,16 @@ Dev image bakes in `application.dev.yaml`. Cookies are runtime files in both pro
 
 ```bash
 docker build --build-arg PROFILE=dev -t yt_dw:dev .
+sudo install -d -m 0700 /var/lib/yt_dw-dev
 docker run -d \
   --name yt_dw-dev \
-  -v /var/tmp/yt_dw:/var/tmp/yt_dw \
+  --mount type=bind,src=/var/lib/yt_dw-dev,dst=/var/lib/yt_dw \
   yt_dw:dev
 ```
 
 Prod build (default, `--build-arg PROFILE=prod` or no flag) keeps the current
 behavior: empty `application.yaml`, secrets via env, cookies from the mounted
-`/var/tmp/yt_dw/cookies/` directory.
+`/var/lib/yt_dw/cookies/` directory.
 
 ## Configuration
 
@@ -66,7 +68,7 @@ Required (one of two):
 Optional:
 
 - Put Netscape cookie files `instagram.txt` and `youtube.txt` in
-  `/var/tmp/yt_dw/cookies/` (directory 0700, files 0600). All bot users share
+  `/var/lib/yt_dw/cookies/` (directory 0700, files 0600). All bot users share
   the account of the matching service, including access to private posts.
   Instagram starts without cookies and retries once with a usable session only
   when sign-in is explicitly required. The initial result fixes the mode for
@@ -87,8 +89,18 @@ Optional:
 
 ## Storage
 
-Volume `/var/tmp/yt_dw` — persistent files (`statistics.json`, `bans.json`,
-`cookies/`) and a separate `media/` directory for downloads.
+Back up `/var/lib/yt_dw` (`statistics.json`, optional `bans.json`, `cookies/`)
+with restricted access. Temporary jobs live in `/var/tmp/yt_dw/media` inside
+the container only. For native runs both paths must be writable by the bot.
+
+Before upgrading an existing VDS from v1.3.2, back up the old state and create
+`/var/lib/yt_dw` and its `cookies` subdirectory as root (0700). Only for this
+first migration, create an empty `.migration-pending` file inside the new data
+directory. The workflow requires passwordless sudo for migration. It stops the
+old container, copies and compares the statistics, optional bans and three cookie
+files, then switches mounts. Keep the old directory until verification. To run
+a pre-migration image after cutover, mount the **current** host data directory
+at `/var/tmp/yt_dw` inside that old image, not the stale host copy.
 
 `statistics.json` starts fresh in v1.1.0. Legacy `stats.json` is ignored.
 Auto-saved every 30s and on shutdown; `/resetstats` resets all counters.
@@ -96,7 +108,7 @@ Admins can request `/stats` privately for a Markdown report of users, chats,
 sources, processing methods, error counts and the last 200 errors (including
 media IDs rather than URLs for supported publications). Each carousel item counts separately.
 
-Run only one bot per volume: startup removes stale `media/job-<number>` folders.
+Run only one bot per volume: startup removes stale temporary `job-<number>` folders.
 Four active jobs share two download slots and one conversion slot. HTTPS downloads
 use a local CONNECT proxy to public addresses on port 443. Source files are limited
 to 200 MiB. Compatible videos keep their original resolution; smaller ready streams
