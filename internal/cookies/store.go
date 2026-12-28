@@ -17,6 +17,7 @@ import (
 type status struct {
 	Auth, Problem                    string
 	Updated, Expires, Until, Success time.Time
+	AnonymousSuccess, CookieSuccess  time.Time
 	Attempts, Updates, SaveErrors    int
 	Hits                             []time.Time
 }
@@ -140,6 +141,18 @@ type Session struct {
 	start     time.Time
 }
 
+// Для публичных запросов нужны только общая пауза и счётчик успехов.
+func (s *Store) AnonymousInstagram() (*Session, time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wait := time.Until(s.state["instagram"].Until); wait > 0 {
+		return nil, wait
+	}
+	return &Session{store: s, src: "instagram", start: time.Now()}, 0
+}
+
+func (t *Session) HasCookies() bool { return t != nil && len(t.base) > 0 }
+
 func (s *Store) Begin(raw, dir string) (*Session, time.Duration, error) {
 	src := Source(raw)
 	if src == "" {
@@ -147,12 +160,12 @@ func (s *Store) Begin(raw, dir string) (*Session, time.Duration, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	base, st := s.refresh(src)
-	if wait := time.Until(st.Until); wait > 0 {
+	if wait := time.Until(s.state[src].Until); wait > 0 {
 		return nil, wait, nil
 	}
+	base, st := s.refresh(src)
 	session := &Session{s, src, filepath.Join(dir, "cookies.txt"), base, time.Now()}
-	if st.Auth == "invalid" || st.Auth == "challenge_required" || st.Auth == "expired" || st.Auth == "cookies_read_error" {
+	if st.Auth == "invalid" || st.Auth == "challenge_required" || st.Auth == "expired" || st.Auth == "cookies_read_error" || src == "instagram" && st.Auth == "anonymous" {
 		session.base = nil
 	}
 	if len(session.base) > 0 {
@@ -171,7 +184,11 @@ func (t *Session) Finish(code string, retry time.Duration) time.Duration {
 	s := t.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, st := s.refresh(t.src)
+	st := s.state[t.src]
+	var current jar
+	if t.path != "" {
+		current, st = s.refresh(t.src)
+	}
 	now := time.Now().UTC()
 	switch code {
 	case "rate_limit":
@@ -198,6 +215,11 @@ func (t *Session) Finish(code string, retry time.Duration) time.Duration {
 		}
 	case "":
 		st.Success = now
+		if t.HasCookies() {
+			st.CookieSuccess = now
+		} else {
+			st.AnonymousSuccess = now
+		}
 		if !st.Until.After(t.start) {
 			st.Attempts = 0
 			st.Until = time.Time{}
@@ -262,7 +284,7 @@ func (s *Store) Report() string {
 		st := s.state[src]
 		fmt.Fprintf(&b, "| %s | %s %s | %s | %s | %d | %d |\n", src, labels[st.Auth], labels[st.Problem], stamp(st.Expires), stamp(st.Updated), st.Updates, st.SaveErrors)
 	}
-	b.WriteString("\n## Rate limits by source (UTC)\n\n| Source | Paused until | Rate limits in the last 24 hours | Last rate limit | Last successful request |\n|---|---|---:|---|---|\n")
+	b.WriteString("\n## Rate limits by source (UTC)\n\n| Source | Paused until | Rate limits in the last 24 hours | Last rate limit | Last successful request | Last anonymous success | Last success with cookies |\n|---|---|---:|---|---|---|---|\n")
 	for _, src := range sources {
 		st := s.state[src]
 		var last time.Time
@@ -276,7 +298,7 @@ func (s *Store) Report() string {
 		if time.Until(st.Until) <= 0 {
 			st.Until = time.Time{}
 		}
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s |\n", src, stamp(st.Until), n, stamp(last), stamp(st.Success))
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s |\n", src, stamp(st.Until), n, stamp(last), stamp(st.Success), stamp(st.AnonymousSuccess), stamp(st.CookieSuccess))
 	}
 	return b.String()
 }

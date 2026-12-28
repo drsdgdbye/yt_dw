@@ -44,13 +44,14 @@ type Domain struct {
 	Errors map[string]int `json:"errors"`
 }
 type Incident struct {
-	Time   time.Time `json:"time"`
-	UserID int64     `json:"user_id"`
-	ChatID int64     `json:"chat_id"`
-	Domain string    `json:"domain"`
-	Code   string    `json:"code"`
-	Stage  string    `json:"stage"`
-	URL    string    `json:"url,omitempty"`
+	Time    time.Time `json:"time"`
+	UserID  int64     `json:"user_id"`
+	ChatID  int64     `json:"chat_id"`
+	Domain  string    `json:"domain"`
+	Code    string    `json:"code"`
+	Stage   string    `json:"stage"`
+	URL     string    `json:"-"`
+	MediaID string    `json:"media_id,omitempty"`
 }
 type Event struct {
 	Incident
@@ -103,7 +104,7 @@ func (s *Stats) Start() { s.mu.Lock(); s.Starts++; s.mu.Unlock() }
 
 var mediaID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-func safeURL(raw string) string {
+func safeMediaID(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil {
 		return ""
@@ -113,7 +114,7 @@ func safeURL(raw string) string {
 	switch host {
 	case "instagram.com":
 		if len(parts) == 2 && (parts[0] == "p" || parts[0] == "reel" || parts[0] == "tv") && mediaID.MatchString(parts[1]) {
-			return "https://instagram.com/" + parts[0] + "/" + parts[1] + "/"
+			return parts[1]
 		}
 	case "youtube.com", "youtu.be", "m.youtube.com":
 		id := u.Query().Get("v")
@@ -123,7 +124,7 @@ func safeURL(raw string) string {
 			id = parts[1]
 		}
 		if len(id) == 11 && mediaID.MatchString(id) {
-			return "https://youtube.com/watch?v=" + id
+			return id
 		}
 	}
 	return ""
@@ -179,7 +180,8 @@ func (s *Stats) Record(e Event) {
 	s.ErrorStats[e.Code]++
 	s.Stages[e.Stage]++
 	e.Time = time.Now().UTC()
-	e.URL = safeURL(e.URL)
+	e.MediaID = safeMediaID(e.URL)
+	e.URL = ""
 	if len(s.Recent) == 200 {
 		s.Recent = s.Recent[1:]
 	}

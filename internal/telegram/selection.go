@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot/models"
+	"yt_dw/internal/downloader"
 	"yt_dw/internal/stats"
 )
 
@@ -17,6 +18,7 @@ type pickerKey struct {
 	message int
 }
 type picker struct {
+	mode  downloader.Mode
 	user  int64
 	code  string
 	count int
@@ -40,25 +42,25 @@ func (s *selections) put(k pickerKey, p *picker) {
 		}
 	})
 }
-func (s *selections) remember(e stats.Event, id int, code string, count int) {
+func (s *selections) remember(e stats.Event, id int, code string, count int, mode downloader.Mode) {
 	s.Lock()
 	defer s.Unlock()
-	s.put(pickerKey{e.ChatID, id}, &picker{user: e.UserID, code: code, count: count})
+	s.put(pickerKey{e.ChatID, id}, &picker{user: e.UserID, code: code, count: count, mode: mode})
 }
-func (s *selections) button(e stats.Event, id int, code string) bool {
+func (s *selections) button(e stats.Event, id int, code string) (downloader.Mode, bool) {
 	s.Lock()
 	defer s.Unlock()
 	k := pickerKey{e.ChatID, id}
 	p := s.entries[k]
 	if p == nil { // Старые кнопки, в том числе после перезапуска.
 		s.put(k, &picker{used: true})
-		return true
+		return "", true
 	}
 	if p.used || p.code != code || p.user != 0 && e.UserID != p.user {
-		return false
+		return "", false
 	}
 	p.used = true
-	return true
+	return p.mode, true
 }
 func allIndices(n int) []int {
 	ids := make([]int, n)
@@ -118,6 +120,6 @@ func (h *Handler) pickText(ctx context.Context, b BotClient, m *models.Message) 
 		return true
 	}
 	e := newEvent(m.Chat, m.From, "https://www.instagram.com/p/"+p.code+"/")
-	h.sendSelection(ctx, b, id, e, ids)
+	h.sendSelection(downloader.WithMode(ctx, p.mode), b, id, e, ids)
 	return true
 }

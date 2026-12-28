@@ -58,7 +58,10 @@ func TestReportAndPersistence(t *testing.T) {
 	if !strings.Contains(c, "500") || strings.Contains(b.String(), "secret") {
 		t.Fatal(c)
 	}
-	for _, want := range []string{"user250", "site250.com", `a\|b c`, "This post is private", "https://instagram.com/p/ABC/"} {
+	if strings.Contains(b.String(), "https://") {
+		t.Fatal("URL in report")
+	}
+	for _, want := range []string{"user250", "site250.com", `a\|b c`, "This post is private", "| ABC |"} {
 		if !strings.Contains(b.String(), want) {
 			t.Error(want)
 		}

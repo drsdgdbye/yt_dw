@@ -100,7 +100,7 @@ func TestPickerExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newSelections()
 		m := &models.Message{Chat: models.Chat{ID: 1}, From: &models.User{ID: 1}, Text: "all"}
-		s.remember(newEvent(m.Chat, m.From, ""), 7, "abc", 2)
+		s.remember(newEvent(m.Chat, m.From, ""), 7, "abc", 2, downloader.Anonymous)
 		time.Sleep(10*time.Minute + time.Second)
 		synctest.Wait()
 		if id, _, _ := s.text(m); id != 0 {
@@ -113,26 +113,36 @@ func TestPickerOwnership(t *testing.T) {
 	s := newSelections()
 	m := &models.Message{Chat: models.Chat{ID: -2}, From: &models.User{ID: 3}, Text: "2 1", ReplyToMessage: &models.Message{ID: 7}}
 	e := newEvent(m.Chat, m.From, "")
-	s.remember(e, 7, "old", 3)
-	s.remember(e, 8, "new", 2)
+	s.remember(e, 7, "old", 3, downloader.Anonymous)
+	s.remember(e, 8, "new", 2, downloader.Anonymous)
 	if id, _, _ := s.text(m); id != 0 {
 		t.Fatal("устаревший ответ")
 	}
 	m.ReplyToMessage.ID = 8
 	other := e
 	other.UserID = 4
-	s.remember(other, 9, "other", 4)
-	if s.button(other, 8, "new") {
+	s.remember(other, 9, "other", 4, downloader.Authenticated)
+	if _, ok := s.button(other, 8, "new"); ok {
 		t.Fatal("чужая кнопка")
 	}
 	won := make(chan bool, 2)
 	go func() { _, _, ids := s.text(m); won <- len(ids) > 0 }()
-	go func() { won <- s.button(e, 8, "new") }()
+	go func() { _, ok := s.button(e, 8, "new"); won <- ok }()
 	if <-won == <-won {
 		t.Fatal("ожидался один победитель")
 	}
-	if !s.button(other, 9, "other") {
+	if mode, ok := s.button(other, 9, "other"); !ok || mode != downloader.Authenticated {
 		t.Fatal("независимый выбор потерян")
+	}
+}
+
+func TestPickerTextKeepsMode(t *testing.T) {
+	s := newSelections()
+	m := &models.Message{Chat: models.Chat{ID: 5}, From: &models.User{ID: 5}, Text: "1 2"}
+	s.remember(newEvent(m.Chat, m.From, ""), 7, "abc", 2, downloader.Authenticated)
+	id, p, ids := s.text(m)
+	if id != 7 || p.mode != downloader.Authenticated || len(ids) != 2 {
+		t.Fatal(id, p.mode, ids)
 	}
 }
 func TestAlbumStopsAtRateLimit(t *testing.T) {

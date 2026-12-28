@@ -68,6 +68,12 @@ Optional:
 - Put Netscape cookie files `instagram.txt` and `youtube.txt` in
   `/var/tmp/yt_dw/cookies/` (directory 0700, files 0600). All bot users share
   the account of the matching service, including access to private posts.
+  Instagram starts without cookies and retries once with a usable session only
+  when sign-in is explicitly required. The initial result fixes the mode for
+  the rest of the operation, including the active carousel picker. A challenge,
+  rate limit, empty response or JSON parse failure never triggers a mode switch.
+  YouTube still uses its configured cookies first. `/stats` separates successful
+  anonymous requests from successful requests with cookies.
   The old combined `cookies.txt` is ignored. Replace individual files atomically
   to renew a revoked session. Successful yt-dlp calls merge cookie changes;
   the bot does not log in or guarantee session renewal. `/stats` shows local
@@ -88,7 +94,7 @@ Volume `/var/tmp/yt_dw` — persistent files (`statistics.json`, `bans.json`,
 Auto-saved every 30s and on shutdown; `/resetstats` resets all counters.
 Admins can request `/stats` privately for a Markdown report of users, chats,
 sources, processing methods, error counts and the last 200 errors (including
-canonical links for supported publications). Each carousel item counts separately.
+media IDs rather than URLs for supported publications). Each carousel item counts separately.
 
 Run only one bot per volume: startup removes stale `media/job-<number>` folders.
 Four active jobs share two download slots and one conversion slot. HTTPS downloads

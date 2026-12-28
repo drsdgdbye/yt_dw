@@ -92,7 +92,6 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 	items, err := h.downloader.List(ctx, link)
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
-		slog.ErrorContext(ctx, "listing media", "error", err, "chatID", chatID)
 		h.failed(e, "listing", downloadErrorCode(err))
 		return
 	}
@@ -104,11 +103,11 @@ func (h *Handler) handlePost(ctx context.Context, b BotClient, chatID int64, msg
 	}
 
 	if len(items) == 1 {
-		h.sendItem(ctx, b, chatID, msgID, link, 1, e)
+		h.sendItem(downloader.WithMode(ctx, items[0].Mode), b, chatID, msgID, link, 1, e)
 		return
 	}
 
-	h.choices.remember(e, msgID, code, len(items))
+	h.choices.remember(e, msgID, code, len(items), items[0].Mode)
 	h.sendPicker(ctx, b, chatID, msgID, code, items)
 }
 
@@ -200,9 +199,11 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 	link := "https://www.instagram.com/p/" + code + "/"
 
 	e := newEvent(chat, &cq.From, link)
-	if !h.choices.button(e, msgID, code) {
+	mode, ok := h.choices.button(e, msgID, code)
+	if !ok {
 		return
 	}
+	ctx = downloader.WithMode(ctx, mode)
 	if all {
 		if index == 0 {
 			items, err := h.downloader.List(ctx, link)
@@ -212,6 +213,9 @@ func (h *Handler) PickMedia(ctx context.Context, b BotClient, update *models.Upd
 				return
 			}
 			index = len(items)
+			if index > 0 {
+				ctx = downloader.WithMode(ctx, items[0].Mode)
+			}
 		}
 		h.sendSelection(ctx, b, msgID, e, allIndices(index))
 		return
@@ -318,7 +322,6 @@ func (h *Handler) downloadByLink(ctx context.Context, b BotClient, chatID int64,
 
 	if err != nil {
 		EditMessage(ctx, b, chatID, msgID, downloadErrorMessage(err))
-		slog.ErrorContext(ctx, "starting script", "error", err, "chatID", chatID)
 	}
 	return res, err
 }

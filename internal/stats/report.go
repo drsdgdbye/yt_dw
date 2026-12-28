@@ -112,9 +112,9 @@ func (s *Stats) Report() (string, *bytes.Buffer) {
 			ranking(b, v.Domains[d].Errors, downloader.Description)
 		}
 	}
-	fmt.Fprintln(b, "\n## Recent errors\n\n| Time (UTC) | User | Chat | Domain | Stage | Code | Reason | Link |\n|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(b, "\n## Recent errors\n\n| Time (UTC) | User | Chat | Domain | Stage | Code | Reason | Media ID |\n|---|---|---|---|---|---|---|---|")
 	for _, e := range slices.Backward(v.Recent) {
-		fmt.Fprintf(b, "| %s | %d %s | %d | %s | %s | `%s` | %s | %s |\n", e.Time.UTC().Format(time.DateTime), e.UserID, escape.Replace(v.Users[e.UserID].Username), e.ChatID, escape.Replace(e.Domain), stages[e.Stage], e.Code, downloader.Description(e.Code), e.URL)
+		fmt.Fprintf(b, "| %s | %d %s | %d | %s | %s | `%s` | %s | %s |\n", e.Time.UTC().Format(time.DateTime), e.UserID, escape.Replace(v.Users[e.UserID].Username), e.ChatID, escape.Replace(e.Domain), stages[e.Stage], e.Code, downloader.Description(e.Code), e.MediaID)
 	}
 	return caption, b
 }

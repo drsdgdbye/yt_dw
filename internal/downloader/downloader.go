@@ -19,9 +19,25 @@ import (
 )
 
 type Media struct {
+	Mode  Mode
 	Index int
 	Kind  string
 }
+
+type Mode string
+
+const (
+	Anonymous     Mode = "anonymous"
+	Authenticated Mode = "authenticated"
+)
+
+type modeKey struct{}
+
+// Режим выбирается сервером при листинге, а не из данных кнопки.
+func WithMode(ctx context.Context, m Mode) context.Context {
+	return context.WithValue(ctx, modeKey{}, m)
+}
+
 type Result struct {
 	Name, Processing, Reason string
 	Cleanup                  func()
@@ -38,7 +54,6 @@ type ScriptError struct {
 func (e *ScriptError) Error() string { return e.Stage + ": " + e.Code + ": " + e.Reason }
 func (e *ScriptError) Unwrap() error { return e.Err }
 func failure(stage, code string, err error) error {
-	slog.Warn("Ошибка обработки", "stage", stage, "code", code, "error", err)
 	return &ScriptError{stage, code, Description(code), err}
 }
 
@@ -85,6 +100,7 @@ func acquire(ctx context.Context, slots chan struct{}, wait time.Duration) error
 }
 
 type job struct {
+	mode                     Mode
 	domain, formatID, reason string
 	dir, proxy               string
 	d                        *BashDownloader
@@ -132,18 +148,10 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (j job) run(parent context.Context, stage string, timeout time.Duration, name string, args ...string) (string, error) {
-	var session *cookies.Session
-	if name == "bash" && len(args) >= 4 && args[1] != "--photo" && j.d != nil && j.d.Cookies != nil {
-		var wait time.Duration
-		var err error
-		session, wait, err = j.d.Cookies.Begin(args[2], j.dir)
-		if err != nil {
-			return "", failure("storage", "cookies_read_error", err)
-		}
-		if wait > 0 {
-			return "", limited(stage, wait)
-		}
-	}
+	return j.execute(parent, stage, timeout, nil, name, args...)
+}
+
+func (j job) execute(parent context.Context, stage string, timeout time.Duration, session *cookies.Session, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -151,6 +159,11 @@ func (j job) run(parent context.Context, stage string, timeout time.Duration, na
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(cmd.Environ(), "SAVE_DIR="+j.dir, "MEDIA_PROXY="+j.proxy, "NO_PROXY=", "no_proxy=", "TMPDIR="+j.dir)
+	if session.HasCookies() {
+		cmd.Env = append(cmd.Env, "USE_COOKIES=1")
+	} else {
+		cmd.Env = append(cmd.Env, "USE_COOKIES=0")
+	}
 	out, diag := limitedBuffer{limit: 16 << 20}, limitedBuffer{limit: 64 << 10}
 	cmd.Stdout = &out
 	cmd.Stderr = &diag
@@ -194,7 +207,12 @@ func (j job) run(parent context.Context, stage string, timeout time.Duration, na
 	default:
 	}
 	if err != nil {
-		code := classify(stage, diag.String())
+		var code string
+		if name == "bash" && len(args) >= 4 && (cookies.Source(args[2]) == "instagram" || args[1] == "--photo" && session != nil) {
+			code = classifyInstagram(stage, diag.String())
+		} else {
+			code = classify(stage, diag.String())
+		}
 		if stage == "download" && len(args) > 1 && args[1] == "--photo" && code == "download_error" {
 			code = "photo_download_error"
 		}
@@ -217,14 +235,81 @@ func (j job) run(parent context.Context, stage string, timeout time.Duration, na
 	if out.Len() == out.limit {
 		return "", failure(stage, "invalid_output", nil)
 	}
-	if ctx.Err() == nil {
-		session.Finish("", 0)
+	if ctx.Err() != nil {
+		return "", failure(stage, stage+"_timeout", ctx.Err())
 	}
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (d *BashDownloader) List(ctx context.Context, link string) ([]Media, error) {
+func (j *job) request(ctx context.Context, stage string, timeout time.Duration, action, link, item string, extra ...string) (*cookies.Session, string, error) {
+	store := j.d.Cookies
+	instagram := cookies.Source(link) == "instagram"
+	if instagram && j.mode == "" {
+		if mode, _ := ctx.Value(modeKey{}).(Mode); mode == Anonymous || mode == Authenticated {
+			j.mode = mode
+		}
+	}
+	fallback := instagram && j.mode == "" && store != nil
+	if j.mode == "" {
+		j.mode = Anonymous
+	}
+	args := append([]string{j.d.script, action, link, item}, extra...)
+	for {
+		var session *cookies.Session
+		var wait time.Duration
+		var err error
+		if store != nil {
+			if instagram && j.mode == Anonymous {
+				session, wait = store.AnonymousInstagram()
+			} else {
+				session, wait, err = store.Begin(link, j.dir)
+			}
+			if err != nil {
+				return nil, "", failure("storage", "cookies_read_error", err)
+			}
+			if wait > 0 {
+				return nil, "", limited(stage, wait)
+			}
+		}
+		if instagram && j.mode == Authenticated && !session.HasCookies() {
+			j.mode = Anonymous
+			return nil, "", failure(stage, "auth_required", nil)
+		}
+		if session.HasCookies() {
+			j.mode = Authenticated
+		} else {
+			j.mode = Anonymous
+		}
+		out, err := j.execute(ctx, stage, timeout, session, "bash", args...)
+		var se *ScriptError
+		if !fallback || !errors.As(err, &se) || se.Code != "auth_required" || ctx.Err() != nil {
+			return session, out, err
+		}
+		j.logFailure(ctx, link, err)
+		fallback = false
+		j.mode = Authenticated
+	}
+}
+
+func (j *job) logFailure(ctx context.Context, link string, err error) {
+	var se *ScriptError
+	if !errors.As(err, &se) {
+		return
+	}
+	source := cookies.Source(link)
+	if source == "" {
+		source = "other"
+	}
+	mode := j.mode
+	if mode == "" {
+		mode = Anonymous
+	}
+	slog.WarnContext(ctx, "Media processing failed", "source", source, "stage", se.Stage, "code", se.Code, "mode", string(mode))
+}
+
+func (d *BashDownloader) List(ctx context.Context, link string) (result []Media, err error) {
 	j, err := d.start(ctx)
+	defer func() { j.logFailure(ctx, link, err) }()
 	if err != nil {
 		return nil, err
 	}
@@ -233,21 +318,25 @@ func (d *BashDownloader) List(ctx context.Context, link string) ([]Media, error)
 		return nil, err
 	}
 	defer func() { <-d.downloads }()
-	out, err := j.run(ctx, "listing", time.Minute, "bash", d.script, "--list", link, "0")
+	session, out, err := j.request(ctx, "listing", time.Minute, "--list", link, "0")
 	if err != nil {
 		return nil, err
 	}
 	var items []Media
 	for _, ext := range strings.Fields(out) {
+		if !formatID.MatchString(ext) {
+			return nil, failure("listing", "media_list_error", nil)
+		}
 		kind := "video"
 		if ext == "NA" {
 			kind = "photo"
 		}
-		items = append(items, Media{len(items) + 1, kind})
+		items = append(items, Media{Index: len(items) + 1, Kind: kind, Mode: j.mode})
 	}
 	if len(items) == 0 || len(items) > 20 {
 		return nil, failure("listing", "media_list_error", nil)
 	}
+	session.Finish("", 0)
 	return items, nil
 }
 
@@ -256,6 +345,7 @@ func (d *BashDownloader) Download(ctx context.Context, link string, index int, p
 		progress = func(string) {}
 	}
 	j, err := d.start(ctx)
+	defer func() { j.logFailure(ctx, link, err) }()
 	if err != nil {
 		return Result{}, err
 	}
@@ -285,7 +375,7 @@ func (j *job) fetch(ctx context.Context, link string, index int, progress func(s
 	defer func() { <-j.d.downloads }()
 	progress("Fetching media details...")
 	item := strconv.Itoa(index)
-	out, err := j.run(ctx, "metadata", time.Minute, "bash", j.d.script, "--metadata", link, item)
+	session, out, err := j.request(ctx, "metadata", time.Minute, "--metadata", link, item)
 	if err != nil {
 		return "", err
 	}
@@ -295,19 +385,31 @@ func (j *job) fetch(ctx context.Context, link string, index int, progress func(s
 	}
 	path := "result.jpg"
 	if index > 0 && len(m.Formats) == 0 && m.Ext == "" && strings.HasPrefix(m.Thumbnail, "https://") {
+		session.Finish("", 0)
 		progress("Downloading photo...")
-		_, err = j.run(ctx, "download", time.Minute, "bash", j.d.script, "--photo", m.Thumbnail, item)
+		// curl получает только URL фотографии, без учётных данных источника.
+		j.mode = Anonymous
+		session = nil
+		if j.d.Cookies != nil && cookies.Source(link) == "instagram" {
+			var wait time.Duration
+			session, wait = j.d.Cookies.AnonymousInstagram()
+			if wait > 0 {
+				return "", limited("download", wait)
+			}
+		}
+		_, err = j.execute(ctx, "download", time.Minute, session, "bash", j.d.script, "--photo", m.Thumbnail, item)
 	} else {
 		id, code := m.choose()
 		if code != "" {
 			return "", failure("metadata", code, nil)
 		}
+		session.Finish("", 0)
 		progress("Downloading video...")
 		if u, err := url.Parse(link); err == nil {
 			j.domain = u.Hostname()
 		}
 		j.formatID = id
-		path, err = j.run(ctx, "download", 5*time.Minute, "bash", j.d.script, "--download", link, item, id)
+		session, path, err = j.request(ctx, "download", 5*time.Minute, "--download", link, item, id)
 		path = strings.TrimPrefix(path, j.dir+"/")
 		if err == nil && (!strings.HasPrefix(path, "source.") || strings.HasSuffix(path, ".part")) {
 			return "", failure("download", "incomplete_download", nil)
@@ -326,5 +428,6 @@ func (j *job) fetch(ctx context.Context, link string, index int, progress func(s
 	if info.Size() > maxSource {
 		return "", failure("download", "source_size_limit", fmt.Errorf("%d bytes", info.Size()))
 	}
+	session.Finish("", 0)
 	return path, nil
 }

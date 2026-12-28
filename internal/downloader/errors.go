@@ -59,6 +59,26 @@ func classify(stage, text string) string {
 	}
 	return stage + "_error"
 }
+
+// Подсказка yt-dlp войти в аккаунт сама по себе не означает обязательный вход.
+func classifyInstagram(stage, text string) string {
+	text = strings.ToLower(text)
+	switch {
+	case strings.Contains(text, "please wait a few minutes before you try again"), strings.Contains(text, "feedback_required"), strings.Contains(text, "too many requests"), strings.Contains(text, "http error 429"), strings.Contains(text, "http 429"):
+		return "rate_limit"
+	case strings.Contains(text, "challenge"), strings.Contains(text, "checkpoint"):
+		return "challenge_required"
+	case strings.Contains(text, "empty media response"), strings.Contains(text, "failed to parse json"), strings.Contains(text, "<!doctype"), strings.Contains(text, "<html"), strings.Contains(text, "or login required"), strings.Contains(text, "rate-limit reached or"), strings.Contains(text, "rate limit reached or"):
+		return classify(stage, "")
+	case strings.Contains(text, "login_required"), strings.Contains(text, "login required"), strings.Contains(text, "you must log in"), strings.Contains(text, "you need to log in"), strings.Contains(text, "log in to see this"), strings.Contains(text, "sign in to view"):
+		return "auth_required"
+	}
+	code := classify(stage, text)
+	if code == "auth_required" {
+		return classify(stage, "")
+	}
+	return code
+}
 func Description(code string) string {
 	if s := messages[code]; s != "" {
 		return s

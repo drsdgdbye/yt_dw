@@ -10,7 +10,7 @@ if [[ -x "$HOME/.deno/bin/deno" ]]; then
     args+=(--js-runtimes "deno:$HOME/.deno/bin/deno")
 fi
 # Go готовит копию только для текущего источника.
-if [[ -s cookies.txt && $mode != --photo ]]; then
+if [[ ${USE_COOKIES:-0} == 1 && $mode != --photo ]]; then
     args+=(--cookies cookies.txt)
 fi
 if (( item > 0 )); then
