@@ -118,6 +118,38 @@ commands above. In groups, `/banuser@<bot_username>` and the other ban commands
 with a mention are accepted only when addressed to this bot. A failed save
 leaves the previous ban list active.
 
+## Media runtime updates
+
+`Dockerfile.runtime` owns Debian, FFmpeg, curl, yt-dlp and Deno. The application
+pins its base by digest, independent of GitHub cache eviction. The initial pin
+uses the signed v1.4.0 image until the first standalone runtime is published;
+its `/app` files are replaced, not executed during builds. Keep this digest
+available in GHCR while pinned. Do not chain application releases as bases.
+
+1. Change versions and checksums in `Dockerfile.runtime` via PR. The Media runtime
+   workflow rebuilds on merge, monthly for OS fixes, or manually on `main`.
+   It signs the resulting image and prints its immutable reference in the summary.
+2. On first publication, make `ghcr.io/drsdgdbye/yt_dw-runtime` public and verify
+   an anonymous pull so forks and local developers need no registry credentials.
+3. Verify the candidate against the workflow's commit and open a PR replacing
+   `ARG RUNTIME` in `Dockerfile` with the exact reference from the summary:
+
+   ```sh
+   cosign verify --certificate-identity https://github.com/drsdgdbye/yt_dw/.github/workflows/runtime.yaml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     --certificate-github-workflow-sha "$COMMIT" -a "commit=$COMMIT" "$RUNTIME"
+   ```
+
+4. Review the pin and release as usual. A runtime build alone never changes
+   production. The first release after a runtime refresh may require a full pull.
+   Keep both current and rollback dependencies. For local testing before publication:
+
+   ```sh
+   docker build -f Dockerfile.runtime -t yt-dw-runtime:check .
+   docker build --build-arg RUNTIME=yt-dw-runtime:check -t yt-dw-check .
+   YT_DW_DEPLOY_TEST=1 python3 -B -m unittest discover -s deploy
+   ```
+
 ## Production releases
 
 Pushes to `main` and pull requests run tests. To deploy a release, tag a tested

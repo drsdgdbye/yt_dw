@@ -29,8 +29,24 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
-      - run: docker build -t yt-dw-check .
+      - name: Check runtime changes before merge
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git diff --quiet "origin/$GITHUB_BASE_REF" HEAD -- Dockerfile.runtime; then
+            docker build -f Dockerfile.runtime -t yt-dw-runtime-check .
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: github.ref_type != 'tag'
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: github.ref_type != 'tag'
+        with:
+          context: .
+          load: true
+          tags: yt-dw-check
+          cache-from: type=gha,scope=yt-dw-go
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=yt-dw-go,mode=max,ignore-error=true' || '' }}
       - run: YT_DW_DEPLOY_TEST=1 python3 -B -m unittest discover -s deploy
+        if: github.ref_type != 'tag'
 
   publish:
     needs: test
@@ -41,31 +57,44 @@ jobs:
       packages: write
       id-token: write
     outputs:
-      digest: ${{ steps.image.outputs.digest }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: yt-dw-check
+          cache-from: type=gha,scope=yt-dw-go
+      - run: YT_DW_DEPLOY_TEST=1 python3 -B -m unittest discover -s deploy
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: image
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/drsdgdbye/yt_dw:${{ github.ref_name }}
-            ghcr.io/drsdgdbye/yt_dw:${{ github.sha }}
+      - name: Push the tested image
+        id: push
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/drsdgdbye/yt_dw
+          for tag in "$GITHUB_SHA" "$GITHUB_REF_NAME"; do
+            docker tag yt-dw-check "$repo:$tag"
+            docker push "$repo:$tag" | tee "$RUNNER_TEMP/push.log"
+            digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.log" | cut -d' ' -f2)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            [[ "${first:-$digest}" == "$digest" ]]
+            first=$digest
+          done
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
       - name: Sign immutable image with GitHub OIDC
         env:
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes -a "version=$GITHUB_REF_NAME" -a "commit=$GITHUB_SHA" "ghcr.io/drsdgdbye/yt_dw@$DIGEST"
 
   deploy:
