@@ -5,3 +5,11 @@
 coverage.out
 **/cookies.txt
 **/cookies/*.txt
+application.dev.yaml
+.codegraph/
+**/*.env
+**/.env*
+**/*.pem
+**/*.key
+deploy/
+.github/

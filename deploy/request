@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+import os, re, subprocess, sys
+
+raw = sys.stdin.buffer.read(200)
+if not re.fullmatch(rb'deploy v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2} sha256:[0-9a-f]{64} [0-9a-f]{40}\n', raw):
+    sys.exit('Invalid deployment request')
+result = subprocess.run(['/usr/bin/systemd-run', '--quiet', '--wait', '--collect',
+                         '--unit=yt-dw-release', '--property=RuntimeMaxSec=15min',
+                         '--property=OnFailure=yt-dw-recover.service',
+                         '/usr/local/libexec/yt_dw/deploy', *raw.decode().split()],
+                        env={'PATH': '/usr/bin:/bin'}, stdin=subprocess.DEVNULL)
+if result.returncode:
+    sys.exit('Deployment failed or busy. Check yt-dw-release and yt-dw-recover on Hornex.')
+print('Deployment verified')

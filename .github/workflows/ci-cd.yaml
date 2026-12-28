@@ -1,137 +1,101 @@
 name: CI/CD
-
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Validate release tag
         if: github.ref_type == 'tag'
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
           git merge-base --is-ancestor HEAD origin/main
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - run: docker build -t yt-dw-check .
+      - run: YT_DW_DEPLOY_TEST=1 python3 -B -m unittest discover -s deploy
 
-  build-and-push:
+  publish:
     needs: test
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
     outputs:
       digest: ${{ steps.image.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: image
         with:
           context: .
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/drsdgdbye/yt_dw:${{ github.ref_name }}
+            ghcr.io/drsdgdbye/yt_dw:${{ github.sha }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Sign immutable image with GitHub OIDC
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes -a "version=$GITHUB_REF_NAME" -a "commit=$GITHUB_SHA" "ghcr.io/drsdgdbye/yt_dw@$DIGEST"
 
   deploy:
-    needs: build-and-push
+    needs: publish
     runs-on: ubuntu-latest
+    environment: production
+    permissions: {}
+    timeout-minutes: 18
     concurrency:
       group: yt-dw-production
       cancel-in-progress: false
     steps:
-      - name: Deploy to VDS
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.VDS_HOST }}
-          username: ${{ secrets.VDS_USER }}
-          key: ${{ secrets.VDS_SSH_KEY }}
-          envs: TELEGRAM_TOKEN,GHCR_PAT,IMAGE,VERSION,ACTOR,TELEGRAM_ADMIN_IDS
-          script: |
-            set -eu
-            echo "$GHCR_PAT" | docker login ghcr.io -u "$ACTOR" --password-stdin
-            docker pull "$IMAGE"
-            data=/var/lib/yt_dw
-            test -d "$data"
-            previous=$(docker ps -aq --filter name=^/yt_dw$)
-            old=''
-            if [ -n "$previous" ]; then
-              old=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/tmp/yt_dw"}}{{.Source}}{{end}}{{end}}' yt_dw)
-            fi
-            if [ -n "$old" ]; then
-              test "$old" = /var/tmp/yt_dw
-              sudo -n test -f "$data/.migration-pending"
-            elif [ -n "$previous" ]; then
-              test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/yt_dw"}}{{.Source}}{{end}}{{end}}' yt_dw)" = "$data"
-              docker exec yt_dw test -s "$data/statistics.json"
-            fi
-            if [ -n "$previous" ]; then
-              docker stop -t 60 yt_dw
-              trap 'docker start yt_dw' EXIT
-            fi
-            if [ -n "$old" ]; then
-              test "$(docker inspect -f '{{.State.ExitCode}}' yt_dw)" = 0
-              sudo -n bash -eu <<'MIGRATE'
-            cd /var/tmp/yt_dw
-            for f in statistics.json cookies/status.json cookies/instagram.txt cookies/youtube.txt bans.json; do
-              if [[ $f == bans.json && ! -e $f ]]; then continue; fi
-              test -f "$f"
-              test ! -L "$f"
-              install -m 0600 "$f" "/var/lib/yt_dw/$f"
-              cmp "$f" "/var/lib/yt_dw/$f"
-            done
-            MIGRATE
-            fi
-            if [ -n "$previous" ]; then
-              docker rename yt_dw yt_dw_previous
-              trap 'docker rm -f yt_dw || true; docker rename yt_dw_previous yt_dw; docker start yt_dw' EXIT
-            fi
-            docker run -d \
-              --name yt_dw \
-              --restart unless-stopped \
-              --label "org.opencontainers.image.version=$VERSION" \
-              --mount type=bind,src=/var/lib/yt_dw,dst=/var/lib/yt_dw \
-              -e TELEGRAM_TOKEN \
-              -e TELEGRAM_ADMIN_IDS \
-              "$IMAGE"
-            sleep 15
-            test "$(docker inspect --format '{{.Config.Image}} {{.State.Running}} {{.RestartCount}}' yt_dw)" = "$IMAGE true 0"
-            trap - EXIT
-            if [ -n "$old" ]; then sudo -n rm "$data/.migration-pending"; fi
-            if [ -n "$previous" ]; then docker rm yt_dw_previous; fi
+      - name: Request verified release
         env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          GHCR_PAT: ${{ secrets.GHCR_PAT }}
-          IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build-and-push.outputs.digest }}
-          VERSION: ${{ github.ref_name }}
-          ACTOR: ${{ github.actor }}
-          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          USERNAME: ${{ vars.DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$USERNAME" == deploy-yt-dw ]]
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          unset DEPLOY_KEY
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
+          ssh -F /dev/null -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=20 \
+            "$USERNAME@$HOST" "deploy $GITHUB_REF_NAME $DIGEST $GITHUB_SHA"
