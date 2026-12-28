@@ -121,16 +121,14 @@ leaves the previous ban list active.
 ## Media runtime updates
 
 `Dockerfile.runtime` owns Debian, FFmpeg, curl, yt-dlp and Deno. The application
-pins its base by digest, independent of GitHub cache eviction. The initial pin
-uses the signed v1.4.0 image until the first standalone runtime is published;
-its `/app` files are replaced, not executed during builds. Keep this digest
-available in GHCR while pinned. Do not chain application releases as bases.
+pins its standalone runtime by digest, independent of GitHub cache eviction.
+Keep the pinned digest and its signature available in GHCR.
 
 1. Change versions and checksums in `Dockerfile.runtime` via PR. The Media runtime
    workflow rebuilds on merge, monthly for OS fixes, or manually on `main`.
    It signs the resulting image and prints its immutable reference in the summary.
-2. On first publication, make `ghcr.io/drsdgdbye/yt_dw-runtime` public and verify
-   an anonymous pull so forks and local developers need no registry credentials.
+2. Verify an anonymous pull of the candidate so forks and local developers need
+   no registry credentials.
 3. Verify the candidate against the workflow's commit and open a PR replacing
    `ARG RUNTIME` in `Dockerfile` with the exact reference from the summary:
 
