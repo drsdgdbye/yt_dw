@@ -43,19 +43,19 @@ Release images are tagged with the version and the full commit SHA.
 
 ## Dev build
 
-Dev image bakes in `application.dev.yaml`. Cookies are runtime files in both profiles.
+Use the same image locally. Mount an untracked development configuration at runtime.
 
 ```bash
-docker build --build-arg PROFILE=dev -t yt_dw:dev .
+docker build -t yt_dw:dev .
 sudo install -d -m 0700 /var/lib/yt_dw-dev
 docker run -d \
   --name yt_dw-dev \
+  --mount type=bind,src="$PWD/application.dev.yaml",dst=/app/application.yaml,readonly \
   --mount type=bind,src=/var/lib/yt_dw-dev,dst=/var/lib/yt_dw \
   yt_dw:dev
 ```
 
-Prod build (default, `--build-arg PROFILE=prod` or no flag) keeps the current
-behavior: empty `application.yaml`, secrets via env, cookies from the mounted
+Production uses an empty `application.yaml`, secrets via env, cookies from the mounted
 `/var/lib/yt_dw/cookies/` directory.
 
 ## Configuration
@@ -93,14 +93,7 @@ Back up `/var/lib/yt_dw` (`statistics.json`, optional `bans.json`, `cookies/`)
 with restricted access. Temporary jobs live in `/var/tmp/yt_dw/media` inside
 the container only. For native runs both paths must be writable by the bot.
 
-Before upgrading an existing VDS from v1.3.2, back up the old state and create
-`/var/lib/yt_dw` and its `cookies` subdirectory as root (0700). Only for this
-first migration, create an empty `.migration-pending` file inside the new data
-directory. The workflow requires passwordless sudo for migration. It stops the
-old container, copies and compares the statistics, optional bans and three cookie
-files, then switches mounts. Keep the old directory until verification. To run
-a pre-migration image after cutover, mount the **current** host data directory
-at `/var/tmp/yt_dw` inside that old image, not the stale host copy.
+The restricted deployer requires an existing v1.3.3 installation with this mount.
 
 `statistics.json` starts fresh in v1.1.0. Legacy `stats.json` is ignored.
 Auto-saved every 30s and on shutdown; `/resetstats` resets all counters.
@@ -135,12 +128,9 @@ git tag v1.2.1 <commit>
 git push origin v1.2.1
 ```
 
-CI runs the tests again, publishes the image, and deploys the exact build by
-its image digest. After the deploy passes, publish GitHub Release notes for the
+CI runs the tests again, publishes and signs the image, and requests deployment by
+digest. See [production runbook](deploy/README.md). After the deploy passes, publish GitHub Release notes for the
 tag. Use a new patch version for fixes and a new minor version for features;
 do not move a published tag.
 
-To roll back on the VDS, pull the previous image by its recorded digest (or
-version tag), then recreate `yt_dw` with that image and the same environment,
-cookie mount and data volume as the CI deploy. Keep the current container
-running until the previous image has been pulled.
+Use the version alone for both the tag and release title. Rollback is admin-only.

@@ -39,8 +39,8 @@ Telegram-бот (один бинарник, `main.go` в корне): прини
 
 ## Docker и CI
 
-- `docker build --build-arg PROFILE=dev` запекает `application.dev.yaml`; prod берёт секреты из env. Общие для пользователей cookies — `/var/lib/yt_dw/cookies/{instagram,youtube}.txt` в едином томе данных. `internal/cookies` готовит рабочую копию, объединяет изменения и хранит диагностику в `status.json`. Не логировать значения cookies.
-- Образ берёт ffmpeg и ffprobe из Debian, yt-dlp и deno — latest.
+- Dev-конфиг монтируется только при запуске. Production использует `/etc/yt_dw/runtime.env`. Общие cookies — `/var/lib/yt_dw/cookies/{instagram,youtube}.txt`. Не логировать секреты.
+- FFmpeg из Debian, yt-dlp и Deno закреплены по версии и SHA256. Серверный механизм обновляется только администратором, см. `deploy/README.md`.
 - `.github/workflows/ci-cd.yaml`: push/PR в `main` запускает тесты; только тег `vX.Y.Z` на коммите из `main` запускает сборку образа и SSH-деплой по digest. Линтера, vet и `-race` в CI нет — гонять локально.
 - И Git-тег, и заголовок GitHub Release должны состоять только из версии `vX.Y.Z` (major.minor.patch, например `v1.3.2`). Описание изменений пиши только в тексте релиза. Уже опубликованные теги и заголовки не переименовывай.
 

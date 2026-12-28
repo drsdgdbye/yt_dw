@@ -1,0 +1,12 @@
+[Unit]
+Description=Recover interrupted yt_dw deployment
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/yt_dw/deploy recover
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

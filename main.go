@@ -25,6 +25,12 @@ import (
 
 // main — точка входа: конфиг, логгер, зависимости, запуск long-polling.
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		if !ready() {
+			os.Exit(1)
+		}
+		return
+	}
 	const (
 		pollTimeout       = 120 * time.Second
 		httpClientTimeout = 130 * time.Second
@@ -36,6 +42,10 @@ func main() {
 	defer cancel()
 
 	cfg := config.NewConfig("application.yaml")
+	if err := os.Remove(heartbeat); err != nil && !os.IsNotExist(err) {
+		log.Fatal(err)
+	}
+	monitor := &pollMonitor{}
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 
 	dw := downloader.New("script/yt_dw.sh", mediaDir)
@@ -83,7 +93,8 @@ func main() {
 			h.PickMedia(ctx, b, update)
 		}),
 		bot.WithHTTPClient(pollTimeout, &http.Client{
-			Timeout: httpClientTimeout,
+			Timeout:   httpClientTimeout,
+			Transport: monitor,
 		}),
 		bot.WithSkipGetMe(),
 	}
