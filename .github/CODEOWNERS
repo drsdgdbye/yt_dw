@@ -1,3 +1,4 @@
 /.github/ @drsdgdbye
 /deploy/ @drsdgdbye
 /Dockerfile @drsdgdbye
+/Dockerfile.runtime @drsdgdbye
